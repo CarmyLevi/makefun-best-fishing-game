@@ -4,14 +4,16 @@
 import { Rng, hashSeed } from './game/src/rng.js';
 import { SPECIES, SPECIES_BY_ID, speciesAtSpot, rollFish } from './game/src/fish-data.js';
 import { SPOTS } from './game/src/spots.js';
-import { GEAR_LINES, gearStats, fishPrice, creelValue, dayGoal, gearSummary, totalGearValue } from './game/src/economy.js';
+import { GEAR_LINES, gearStats, fishPrice, creelValue, dayGoal, gearSummary, totalGearValue, comboTier, comboMultiplier, comboBonus, tourneyCredit } from './game/src/economy.js';
 import {
   newGame, recordCatch, sellCreel, buyGear, unlockSpot, serialize, deserialize,
   questsForDay, weatherForDay, phaseForMinute, daySummary, minutesLeftInDay,
   frontForDay, activeFront, effectiveWeather, bossWindowForDay, bossActive,
   tournamentForDay, tournamentStanding, settleTournament, keepInAquarium, aquariumList, endDay,
+  rushForDay, activeRush, rushMinutesLeft, breakStreak, rivalTaunt, trophyWall, skyAt, sunPosition,
 } from './game/src/state.js';
-import { simulateFight, simulateBossFight, smartPolicy, greedyPolicy, newFight, newBossFight, bossPhaseFor, applyHook, tensionZone } from './game/src/minigame.js';
+import { simulateFight, simulateBossFight, smartPolicy, greedyPolicy, newFight, newBossFight, bossPhaseFor, applyHook, tensionZone, biteDelay, bossEnraged } from './game/src/minigame.js';
+import { encounterWeight } from './game/src/fish-data.js';
 import { LEGENDARY_IDS, rarityLabel } from './game/src/fish-data.js';
 import { cheapestLockedSpot } from './game/src/spots.js';
 
@@ -40,9 +42,9 @@ function check(name, condition) {
 
 // Fish table integrity
 {
-  check('fish: exactly 36 species', SPECIES.length === 36);
-  check('fish: unique ids', new Set(SPECIES.map((s) => s.id)).size === 36);
-  check('fish: five legendaries', SPECIES.filter((s) => s.rarity === 5).length === 5);
+  check('fish: exactly 42 species', SPECIES.length === 42);
+  check('fish: unique ids', new Set(SPECIES.map((s) => s.id)).size === 42);
+  check('fish: six legendaries', SPECIES.filter((s) => s.rarity === 5).length === 6);
   check('fish: five rarity tiers present', [1, 2, 3, 4, 5].every((r) => SPECIES.some((s) => s.rarity === r)));
   check('fish: every spot has 6+ species', SPOTS.every((sp) => speciesAtSpot(sp.id).length >= 6));
   check('fish: ranges sane', SPECIES.every((s) => s.weightKg[0] < s.weightKg[1] && s.lengthCm[0] < s.lengthCm[1] && s.depth[0] < s.depth[1] && s.price > 0));
@@ -138,7 +140,7 @@ console.log(passed > 0 && !process.exitCode ? `ALL ${passed} TESTS PASSED` : 'TE
     if (v > 0.3 && v < 0.7) mid += 1;
   }
   check('rng: bell clusters mid-range', mid > 2200);
-  check('fish: legendary ids', LEGENDARY_IDS.length === 5 && rarityLabel(SPECIES_BY_ID.koi) === 'Epic' && LEGENDARY_IDS.includes('stormking') && LEGENDARY_IDS.includes('leviathan'));
+  check('fish: legendary ids', LEGENDARY_IDS.length === 6 && rarityLabel(SPECIES_BY_ID.koi) === 'Epic' && LEGENDARY_IDS.includes('stormking') && LEGENDARY_IDS.includes('leviathan') && LEGENDARY_IDS.includes('borealis'));
   check('spots: cheapest locked', cheapestLockedSpot(['pond']).id === 'river');
   check('economy: gear summary + value', gearSummary({ rod: 1, lure: 0, bait: 0, line: 0, creel: 0 }).includes('Rod 1') && totalGearValue({ rod: 1, lure: 0, bait: 0, line: 0, creel: 0 }) === 90);
   const s = newGame('clock');
@@ -204,4 +206,85 @@ console.log(passed > 0 && !process.exitCode ? `ALL ${passed} TESTS PASSED` : 'TE
   const migrated = deserialize(JSON.stringify({ ...s2, aquarium: undefined, boss: undefined }));
   check('state: save migration fills v3 fields', Array.isArray(migrated.aquarium) && migrated.boss !== null);
   console.log(!process.exitCode ? 'V3 TESTS PASSED' : 'V3 TESTS FAILED');
+}
+
+// v4 headline systems: Aurora Fjord, streak combo, Feeding Rush, trophy wall,
+// rival dialog, continuous sky, boss enrage
+{
+  check('spots: five spots, fjord is the priciest', SPOTS.length === 5 && SPOTS.find((s) => s.id === 'fjord').unlock === 1500);
+  check('fish: fjord has 6 species incl. the Borealis Serpent', speciesAtSpot('fjord').length === 6 && SPECIES_BY_ID.borealis.rarity === 5);
+  const s0 = newGame('v4-unlock');
+  s0.money = 2000;
+  check('spots: fjord unlocks for $1500', unlockSpot(s0, 'fjord') && s0.unlockedSpots.includes('fjord') && s0.money === 500);
+
+  check('combo: tiers at 0/3/5/8/12', comboTier(0) === 0 && comboTier(3) === 1 && comboTier(5) === 2 && comboTier(8) === 3 && comboTier(12) === 4 && comboTier(99) === 4);
+  check('combo: multipliers 1/1.5/2/2.5/3', comboMultiplier(0) === 1 && comboMultiplier(4) === 1.5 && comboMultiplier(6) === 2 && comboMultiplier(9) === 2.5 && comboMultiplier(12) === 3);
+  const base = fishPrice({ speciesId: 'perch', weightKg: 0.5, shiny: false, trophy: false });
+  const hot = { speciesId: 'perch', weightKg: 0.5, shiny: false, trophy: false, comboMult: 3, streak: 12 };
+  check('combo: x3 price + bonus math', fishPrice(hot) === base * 3 && comboBonus(hot) === base * 2 && comboBonus({ speciesId: 'perch', weightKg: 0.5 }) === 0);
+  check('combo: tourney credit adds tier bonus kg', Math.abs(tourneyCredit({ weightKg: 2 }, 12) - 2.8) < 1e-9 && tourneyCredit({ weightKg: 2 }, 0) === 2);
+
+  const s = newGame('v4-streak');
+  s.rush = { startMinute: 600, endMinute: 675 };
+  s.minute = 400; // before the rush
+  const c1 = recordCatch(s, { speciesId: 'perch', weightKg: 0.4, lengthCm: 20, shiny: false, trophy: false });
+  check('streak: plain catch builds +1 at x1', c1.streak === 1 && c1.comboMult === 1 && s.bestStreak === 1);
+  const c2 = recordCatch(s, { speciesId: 'perch', weightKg: 0.4, lengthCm: 20, shiny: false, trophy: false, perfect: true });
+  check('streak: perfect hook adds +1 extra', c2.streak === 3 && c2.comboMult === 1.5 && s.perfectHooks === 1);
+  s.minute = 620; // inside the rush
+  const c3 = recordCatch(s, { speciesId: 'perch', weightKg: 0.4, lengthCm: 20, shiny: false, trophy: false });
+  check('streak: rush catch builds +2', c3.streak === 5 && c3.comboMult === 2 && c3.inRush === true);
+  check('streak: break resets and reports the loss', breakStreak(s) === 5 && s.streak === 0 && s.bestStreak === 5);
+  const c4 = recordCatch(s, { speciesId: 'perch', weightKg: 0.4, lengthCm: 20, shiny: false, trophy: false });
+  check('streak: rebuilds from zero after a break', c4.streak === 2 && c4.comboMult === 1);
+
+  check('rush: deterministic 75-min window', JSON.stringify(rushForDay('v4', 2)) === JSON.stringify(rushForDay('v4', 2)) && rushForDay('v4', 2).endMinute - rushForDay('v4', 2).startMinute === 75);
+  const sr = newGame('v4-rush');
+  sr.rush = { startMinute: 600, endMinute: 675 };
+  sr.minute = 630;
+  check('rush: active inside window with countdown', activeRush(sr) !== null && rushMinutesLeft(sr) === 45);
+  sr.minute = 700;
+  check('rush: inactive after window', activeRush(sr) === null && rushMinutesLeft(sr) === 0);
+  const stats = gearStats({ rod: 1, lure: 1, bait: 1, line: 1, creel: 1 });
+  const calmBite = biteDelay(new Rng('bite-x'), SPECIES_BY_ID.bass, stats, 'clear', false);
+  const rushBite = biteDelay(new Rng('bite-x'), SPECIES_BY_ID.bass, stats, 'clear', true);
+  check('rush: bites land faster in a rush', rushBite < calmBite);
+  const ctxCalm = { phase: 'day', weather: 'clear', castDepth: 2 };
+  const ctxRush = { ...ctxCalm, rush: true };
+  check('rush: big fish rise (rarity 3+ weight up, commons flat)', encounterWeight(SPECIES_BY_ID.pike, ctxRush) > encounterWeight(SPECIES_BY_ID.pike, ctxCalm) && encounterWeight(SPECIES_BY_ID.perch, ctxRush) === encounterWeight(SPECIES_BY_ID.perch, ctxCalm));
+
+  const bf = newBossFight({ speciesId: 'borealis', weightKg: 24, lengthCm: 190, shiny: false, trophy: true, boss: true }, stats);
+  bf.phase = 3;
+  bf.phaseTime = 10;
+  check('boss: not enraged early in Last Stand', !bossEnraged(bf));
+  bf.phaseTime = 45;
+  check('boss: enrages after 40s in Last Stand', bossEnraged(bf));
+  bf.phase = 2;
+  check('boss: no enrage outside phase 3', !bossEnraged(bf));
+
+  const sw = newGame('v4-wall');
+  recordCatch(sw, { speciesId: 'borealis', weightKg: 24.5, lengthCm: 196, shiny: true, trophy: true, boss: true });
+  recordCatch(sw, { speciesId: 'perch', weightKg: 0.4, lengthCm: 20, shiny: false, trophy: false });
+  const wall = trophyWall(sw);
+  check('trophy: wall lists heaviest first + boss gold', wall.plaques.length === 2 && wall.heaviest.species.id === 'borealis' && wall.bossTrophies.length === 1 && wall.speciesTotal === 42);
+
+  const st = newGame('v4-taunt');
+  st.tournament = tournamentForDay('v4-taunt', 3);
+  st.tourneyKg = 0;
+  const t1 = rivalTaunt(st);
+  check('rival: taunts deterministically when behind', t1 !== null && t1.line.length > 5 && JSON.stringify(rivalTaunt(st)) === JSON.stringify(t1));
+  st.tourneyKg = 999;
+  const t2 = rivalTaunt(st);
+  check('rival: mood flips when you lead', t2.mood === 'behind' && t2.rank === 1);
+
+  const dawn = sunPosition(360);
+  const noon = sunPosition(780);
+  const dusk = sunPosition(1140);
+  check('sky: sun arcs east to west, high at midday', dawn.x < noon.x && noon.x < dusk.x && noon.y < dawn.y && noon.y < dusk.y);
+  check('sky: night is darker than day', skyAt(1200).dark > skyAt(720).dark && skyAt(720).dark === 0);
+  check('sky: gradient blends between keyframes', skyAt(570).top.startsWith('rgb('));
+
+  const migrated = deserialize(JSON.stringify({ ...s, rush: undefined, streak: undefined, bestStreak: undefined }));
+  check('state: save migration fills v4 fields', migrated.rush !== null && migrated.streak === 0 && migrated.bestStreak === 0);
+  console.log(!process.exitCode ? 'V4 TESTS PASSED' : 'V4 TESTS FAILED');
 }
