@@ -8,8 +8,10 @@ import { GEAR_LINES, gearStats, fishPrice, creelValue, dayGoal, gearSummary, tot
 import {
   newGame, recordCatch, sellCreel, buyGear, unlockSpot, serialize, deserialize,
   questsForDay, weatherForDay, phaseForMinute, daySummary, minutesLeftInDay,
+  frontForDay, activeFront, effectiveWeather, bossWindowForDay, bossActive,
+  tournamentForDay, tournamentStanding, settleTournament, keepInAquarium, aquariumList, endDay,
 } from './game/src/state.js';
-import { simulateFight, smartPolicy, greedyPolicy, newFight, applyHook, tensionZone } from './game/src/minigame.js';
+import { simulateFight, simulateBossFight, smartPolicy, greedyPolicy, newFight, newBossFight, bossPhaseFor, applyHook, tensionZone } from './game/src/minigame.js';
 import { LEGENDARY_IDS, rarityLabel } from './game/src/fish-data.js';
 import { cheapestLockedSpot } from './game/src/spots.js';
 
@@ -38,9 +40,9 @@ function check(name, condition) {
 
 // Fish table integrity
 {
-  check('fish: exactly 28 species', SPECIES.length === 28);
-  check('fish: unique ids', new Set(SPECIES.map((s) => s.id)).size === 28);
-  check('fish: three legendaries', SPECIES.filter((s) => s.rarity === 5).length === 3);
+  check('fish: exactly 36 species', SPECIES.length === 36);
+  check('fish: unique ids', new Set(SPECIES.map((s) => s.id)).size === 36);
+  check('fish: five legendaries', SPECIES.filter((s) => s.rarity === 5).length === 5);
   check('fish: five rarity tiers present', [1, 2, 3, 4, 5].every((r) => SPECIES.some((s) => s.rarity === r)));
   check('fish: every spot has 6+ species', SPOTS.every((sp) => speciesAtSpot(sp.id).length >= 6));
   check('fish: ranges sane', SPECIES.every((s) => s.weightKg[0] < s.weightKg[1] && s.lengthCm[0] < s.lengthCm[1] && s.depth[0] < s.depth[1] && s.price > 0));
@@ -136,11 +138,70 @@ console.log(passed > 0 && !process.exitCode ? `ALL ${passed} TESTS PASSED` : 'TE
     if (v > 0.3 && v < 0.7) mid += 1;
   }
   check('rng: bell clusters mid-range', mid > 2200);
-  check('fish: legendary ids', LEGENDARY_IDS.length === 3 && rarityLabel(SPECIES_BY_ID.koi) === 'Epic');
+  check('fish: legendary ids', LEGENDARY_IDS.length === 5 && rarityLabel(SPECIES_BY_ID.koi) === 'Epic' && LEGENDARY_IDS.includes('stormking') && LEGENDARY_IDS.includes('leviathan'));
   check('spots: cheapest locked', cheapestLockedSpot(['pond']).id === 'river');
   check('economy: gear summary + value', gearSummary({ rod: 1, lure: 0, bait: 0, line: 0, creel: 0 }).includes('Rod 1') && totalGearValue({ rod: 1, lure: 0, bait: 0, line: 0, creel: 0 }) === 90);
   const s = newGame('clock');
   check('state: minutes left at dawn', minutesLeftInDay(s) === 14 * 60);
   check('fight: tension zones', tensionZone(0.1, 1) === 'slack' && tensionZone(0.5, 1) === 'safe' && tensionZone(0.8, 1) === 'strained' && tensionZone(1.1, 1) === 'danger');
   console.log(!process.exitCode ? 'POLISH TESTS PASSED' : 'POLISH TESTS FAILED');
+}
+
+// v3 headline systems: boss shadows, tournament, aquarium, weather fronts
+{
+  const stats = gearStats({ rod: 2, lure: 2, bait: 2, line: 2, creel: 2 });
+  const bossFish = { speciesId: 'ghostcarp', weightKg: 8, lengthCm: 90, shiny: false, trophy: false, boss: true };
+  const bf = newBossFight(bossFish, stats);
+  check('boss: starts phase 1 with boosted stamina', bf.boss && bf.phase === 1 && bf.stamina > bf.species.stamina);
+  bf.stamina = bf.maxStamina * 0.5;
+  check('boss: phase 2 at half stamina', bossPhaseFor(bf) === 2);
+  bf.stamina = bf.maxStamina * 0.2;
+  check('boss: phase 3 in last stand', bossPhaseFor(bf) === 3);
+  const sim = simulateBossFight(bossFish, stats, new Rng('boss-1'), smartPolicy);
+  check('boss: smart fight reaches phase 2+', sim.maxPhase >= 2);
+  const greedyBoss = simulateBossFight({ speciesId: 'leviathan', weightKg: 24, lengthCm: 190, shiny: false, trophy: false, boss: true }, stats, new Rng('boss-2'), greedyPolicy);
+  check('boss: greedy reeling loses the leviathan', greedyBoss.state !== 'landed');
+
+  const s = newGame('v3-seed');
+  check('front: deterministic', JSON.stringify(frontForDay('v3-seed', 3)) === JSON.stringify(frontForDay('v3-seed', 3)));
+  s.front = { kind: 'storm', startMinute: 600, endMinute: 720 };
+  s.minute = 660;
+  check('front: active inside window bends weather', activeFront(s)?.kind === 'storm' && effectiveWeather(s) === 'storm');
+  s.minute = 800;
+  check('front: inactive outside window', activeFront(s) === null && effectiveWeather(s) === s.weather);
+
+  const bossWin = bossWindowForDay('v3-seed', 3, ['pond', 'river', 'lake', 'pier']);
+  check('boss window: legendary with 3 phases', LEGENDARY_IDS.includes(bossWin.speciesId) && bossWin.phases === 3 && bossWin.endMinute > bossWin.startMinute);
+  s.boss = bossWin;
+  s.spotId = bossWin.spotId;
+  s.minute = bossWin.startMinute + 5;
+  check('boss window: active at its spot in window', bossActive(s)?.speciesId === bossWin.speciesId);
+  s.minute = bossWin.endMinute + 5;
+  check('boss window: inactive after window', bossActive(s) === null);
+
+  const t1 = tournamentForDay('v3-seed', 3);
+  const t2 = tournamentForDay('v3-seed', 3);
+  check('tourney: deterministic, 5 rivals', t1.rivals.length === 5 && JSON.stringify(t1) === JSON.stringify(t2));
+  s.tournament = t1;
+  s.tourneyKg = 999;
+  s.tourneyBest = 20;
+  const standing = tournamentStanding(s);
+  check('tourney: heavy creel ranks first of 6', standing.rank === 1 && standing.rows.length === 6);
+  const moneyBefore = s.money;
+  const settled = settleTournament(s);
+  check('tourney: win pays prize once', settled.won && s.money === moneyBefore + t1.prize && settleTournament(s).prizePaid === t1.prize && s.money === moneyBefore + t1.prize);
+
+  recordCatch(s, { speciesId: 'koi', weightKg: 2, lengthCm: 40, shiny: false, trophy: false });
+  check('aquarium: keep caught species', keepInAquarium(s, 'koi') && aquariumList(s).length === 1);
+  check('aquarium: cannot keep uncaught or duplicate', !keepInAquarium(s, 'tuna') && !keepInAquarium(s, 'koi'));
+  const bossCatch = recordCatch(s, { speciesId: 'stormking', weightKg: 15, lengthCm: 140, shiny: false, trophy: true, boss: true });
+  check('aquarium: boss catch auto-kept + counted', bossCatch.wasBoss && s.bossWins === 1 && aquariumList(s).some((x) => x.species.id === 'stormking'));
+  check('tourney: catches add weigh-in kg', s.tourneyKg > 999);
+
+  const s2 = newGame('v3-end');
+  const summary = endDay(s2);
+  check('state: endDay settles tourney + advances', summary.tourneyRank >= 1 && s2.day === 2 && s2.tourneyKg === 0);
+  const migrated = deserialize(JSON.stringify({ ...s2, aquarium: undefined, boss: undefined }));
+  check('state: save migration fills v3 fields', Array.isArray(migrated.aquarium) && migrated.boss !== null);
+  console.log(!process.exitCode ? 'V3 TESTS PASSED' : 'V3 TESTS FAILED');
 }
