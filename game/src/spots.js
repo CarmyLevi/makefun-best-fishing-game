@@ -1,60 +1,73 @@
-// The four fishing spots. Each spot changes the skyline, the water, the depth profile the cast
-// can reach, and which species live there. Unlock costs keep the economy loop moving: the pond is
-// free, the pier is the expensive endgame.
+// Four fishing spots, each with its own scenery palette, water depth profile and
+// unlock price. The renderer reads these palettes; the economy reads the prices.
 
 export const SPOTS = [
   {
-    id: "pond", name: "Willow Pond", unlockCost: 0, key: "1",
-    tagline: "Calm water, eager panfish, perfect for learning the ropes.",
-    skyTop: "#7ec8e3", skyBottom: "#dff3e8", waterTop: "#3f9db8", waterDeep: "#1d5f78",
-    bank: "#5d8a4a", accent: "#ffd166", depthMax: 0.7, castBonus: 0,
-    scenery: "willow", biteSpeed: 1.05, bestPhase: "dawn",
-    tip: "Cast short near the reeds for panfish; catfish wake at night.",
+    id: 'pond',
+    name: 'Willow Pond',
+    unlock: 0,
+    blurb: 'Still water under the willows. Gentle fish, honest prices.',
+    depthRange: [0.3, 2.2],
+    palette: {
+      skyTop: '#7ec8e3', skyBottom: '#dff3e4', sun: '#fff3b0',
+      far: '#8fbf7f', near: '#5d9c59', waterTop: '#7fd4c1', waterDeep: '#2e7d6b',
+      bank: '#8a6f4d', wood: '#a67c52', accent: '#ffd166',
+    },
+    scenery: { trees: 5, reeds: 14, dock: false, rocks: 3, boat: false },
   },
   {
-    id: "river", name: "Heron River", unlockCost: 120, key: "2",
-    tagline: "Fast current, bright trout, and salmon on the run.",
-    skyTop: "#6fb7e8", skyBottom: "#e8f6ff", waterTop: "#2f8fc4", waterDeep: "#144f73",
-    bank: "#6a9a52", accent: "#ff9f6e", depthMax: 0.85, castBonus: 0.05,
-    scenery: "rapids", biteSpeed: 1.0, bestPhase: "dawn",
-    tip: "Trout strike at dawn; salmon run hardest in the rain.",
+    id: 'river',
+    name: 'Heron River',
+    unlock: 120,
+    blurb: 'A quick green current. Trout and salmon run at dawn.',
+    depthRange: [0.4, 2.6],
+    palette: {
+      skyTop: '#6fb7de', skyBottom: '#e6f2d8', sun: '#fff3b0',
+      far: '#7fae6e', near: '#4c8a4f', waterTop: '#6fc7b8', waterDeep: '#256d5e',
+      bank: '#7d6244', wood: '#96684a', accent: '#ff9f68',
+    },
+    scenery: { trees: 7, reeds: 10, dock: false, rocks: 6, boat: false },
   },
   {
-    id: "lake", name: "Mirror Lake", unlockCost: 350, key: "3",
-    tagline: "Deep, still, and hiding the fish of ten thousand casts.",
-    skyTop: "#5aa7dd", skyBottom: "#fdeeda", waterTop: "#2a7fa8", waterDeep: "#0f3f5c",
-    bank: "#4e7d45", accent: "#c792ea", depthMax: 1.0, castBonus: 0.1,
-    scenery: "mountains", biteSpeed: 0.92, bestPhase: "dusk",
-    tip: "Fish the deep drop-offs at dusk for walleye and lake trout.",
+    id: 'lake',
+    name: 'Mirror Lake',
+    unlock: 350,
+    blurb: 'Deep, dark and patient. Big carp and older things live here.',
+    depthRange: [0.8, 4.4],
+    palette: {
+      skyTop: '#5ea8d8', skyBottom: '#d9ecf7', sun: '#fff3b0',
+      far: '#6d9bb8', near: '#3f7d5c', waterTop: '#5fb8d4', waterDeep: '#1d5a78',
+      bank: '#6e5a40', wood: '#8a6547', accent: '#c3a6ff',
+    },
+    scenery: { trees: 6, reeds: 8, dock: true, rocks: 4, boat: true },
   },
   {
-    id: "pier", name: "Salt Pier", unlockCost: 800, key: "4",
-    tagline: "Open sea, heavy reels, and a golden legend offshore.",
-    skyTop: "#4f9fd8", skyBottom: "#ffe9c9", waterTop: "#1f7aa8", waterDeep: "#0a3350",
-    bank: "#8a6f4d", accent: "#ff6b6b", depthMax: 1.0, castBonus: 0.15,
-    scenery: "pier", biteSpeed: 0.95, bestPhase: "dawn",
-    tip: "Bring your strongest line: tuna and marlin test everything.",
+    id: 'pier',
+    name: 'Salt Pier',
+    unlock: 800,
+    blurb: 'Open sea off the timber pier. Fast fish, faster weather.',
+    depthRange: [1.0, 4.6],
+    palette: {
+      skyTop: '#4f9fd0', skyBottom: '#e8f4e0', sun: '#fff3b0',
+      far: '#5b8fb0', near: '#7a6248', waterTop: '#4fb3cf', waterDeep: '#14506e',
+      bank: '#6b5138', wood: '#7c5a3c', accent: '#ffd166',
+    },
+    scenery: { trees: 1, reeds: 2, dock: true, rocks: 5, boat: true },
   },
 ];
 
-export function spotById(id) { return SPOTS.find((s) => s.id === id) || SPOTS[0]; }
+export const SPOTS_BY_ID = Object.fromEntries(SPOTS.map((s) => [s.id, s]));
 
-// Weather states cycle through the day; rain lifts bite rates for most species.
-export const WEATHERS = [
-  { id: "clear", label: "Clear skies", biteMult: 1.0, icon: "sun" },
-  { id: "cloudy", label: "Overcast", biteMult: 1.08, icon: "cloud" },
-  { id: "breeze", label: "Light breeze", biteMult: 1.12, icon: "wind" },
-  { id: "rain", label: "Rain shower", biteMult: 1.3, icon: "rain" },
-  { id: "golden", label: "Golden hour glow", biteMult: 1.2, icon: "sun" },
-];
-
-export function phaseForHour(hour) {
-  if (hour >= 5 && hour < 8) return "dawn";
-  if (hour >= 8 && hour < 17) return "day";
-  if (hour >= 17 && hour < 20) return "dusk";
-  return "night";
+export function spotDepthAt(spot, castPower01) {
+  const [lo, hi] = spot.depthRange;
+  return lo + (hi - lo) * Math.min(1, Math.max(0, castPower01));
 }
 
-export function phaseLabel(phase) {
-  return { dawn: "Dawn bite", day: "Midday", dusk: "Dusk bite", night: "Night fishing" }[phase] || phase;
+// Spots in the order a player unlocks them; the shop lists travel keys Q/W/E/R.
+export function spotsByUnlockOrder() {
+  return SPOTS.slice().sort((a, b) => a.unlock - b.unlock);
+}
+
+export function cheapestLockedSpot(unlockedSpots) {
+  return spotsByUnlockOrder().find((s) => !unlockedSpots.includes(s.id)) ?? null;
 }

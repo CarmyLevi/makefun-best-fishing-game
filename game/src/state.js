@@ -1,141 +1,198 @@
-// Game state: one plain object the renderer reads and the loop mutates. Save/load is pure JSON
-// shaping so tests can round-trip it without a browser.
+// Game state: the day clock, weather, quests, logbook and save data.
+// Pure functions where possible so Node tests can drive them without a browser;
+// storage is an injected adapter (localStorage in the game, a Map in tests).
 
-import { createRng } from "./rng.js";
-import { deriveStats, generateQuests, dayGoal } from "./economy.js";
-import { WEATHERS, phaseForHour } from "./spots.js";
+import { Rng, hashSeed } from './rng.js';
+import { SPECIES, speciesAtSpot } from './fish-data.js';
+import { SPOTS } from './spots.js';
+import { dayGoal, questReward } from './economy.js';
 
-export const SAVE_KEY = "tide-and-timber-save-v1";
-export const DAY_START_MIN = 6 * 60;   // 6:00 AM
-export const DAY_END_MIN = 20 * 60;    // 8:00 PM
+export const DAY_START_MIN = 6 * 60;
+export const DAY_END_MIN = 20 * 60;
+export const WEATHERS = ['clear', 'breeze', 'cloud', 'rain', 'golden'];
 
-export function createState(seed) {
-  const rng = createRng(seed);
-  const s = {
-    seed,
-    rng,
-    screen: "title",        // title | play | paused | help
-    phase: "aim",           // aim | casting | waiting | bite | fight | caught | shop | log | dayend
-    day: 1,
-    clockMin: DAY_START_MIN,
-    weatherIndex: 0,
-    money: 40,
-    spotId: "pond",
-    unlockedSpots: ["pond"],
-    owned: { rod: 0, line: 0, lure: 0, bait: 0, creel: 0 },
-    creel: [],              // today's unsold catches
-    dayCatches: [],         // every catch today (for the day summary)
-    dayEarnings: 0,
-    lifetimeCatches: 0,
-    lifetimeEarnings: 0,
-    castsToday: 0,
-    perfectHook: false,
-    chargeGate: false,      // true until the reel input is released after a screen change
-    logbook: {},            // speciesId -> { count, bestKg, bestCm, shiny }
-    quests: [],
-    aimAngle: -0.7,         // radians from horizontal, negative = up
-    power: 0,               // 0..1 while charging
-    charging: false,
-    cast: null,             // { x, y, vx, vy, t } while the lure flies
-    bobber: null,           // { x, y, depth, biteAt, nibbleAt }
-    hooked: null,           // rolled fish while waiting/biting/fighting
-    fight: null,            // minigame state while fighting
-    lastCatch: null,
-    message: "",
-    messageT: 0,
-    time: 0,                // total elapsed seconds (animation clock)
-    shopSelection: 0,
-    logScroll: 0,
-    particles: [],
-    ambientFish: [],
-    biteFlash: 0,
-    snapFlash: 0,
-  };
-  s.quests = generateQuests(createRng(seed ^ 0x9e3779b9), s.unlockedSpots);
-  seedAmbient(s);
-  return s;
+export function phaseForMinute(minute) {
+  if (minute < 8 * 60) return 'dawn';
+  if (minute < 17 * 60) return 'day';
+  if (minute < 19 * 60) return 'dusk';
+  return 'night';
 }
 
-export function statsOf(s) { return deriveStats(s.owned); }
-export function weatherOf(s) { return WEATHERS[s.weatherIndex % WEATHERS.length]; }
-export function phaseOf(s) { return phaseForHour(s.clockMin / 60); }
-export function goalOf(s) { return dayGoal(s.day); }
+export function clockLabel(minute) {
+  const h24 = Math.floor(minute / 60);
+  const m = Math.floor(minute % 60);
+  const suffix = h24 >= 12 ? 'PM' : 'AM';
+  const h = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h}:${String(m).padStart(2, '0')} ${suffix}`;
+}
 
-export function seedAmbient(s) {
-  s.ambientFish = [];
-  for (let i = 0; i < 7; i++) {
-    s.ambientFish.push({
-      x: s.rng.range(320, 1240), y: s.rng.range(470, 720),
-      vx: s.rng.range(-14, 14) || 8, size: s.rng.range(14, 34),
-      hue: s.rng.int(0, 360), wob: s.rng.range(0, 6.28),
-    });
+export function weatherForDay(seed, day) {
+  const rng = new Rng(hashSeed(`weather:${seed}:${day}`));
+  return rng.weighted([
+    { value: 'clear', weight: 34 },
+    { value: 'breeze', weight: 24 },
+    { value: 'cloud', weight: 18 },
+    { value: 'rain', weight: 14 },
+    { value: 'golden', weight: 10 },
+  ]);
+}
+
+export function questsForDay(seed, day, unlockedSpots) {
+  const rng = new Rng(hashSeed(`quests:${seed}:${day}`));
+  const pool = SPECIES.filter((s) => s.spots.some((sp) => unlockedSpots.includes(sp)) && s.rarity <= 4);
+  const picked = rng.shuffle(pool).slice(0, 3);
+  return picked.map((s, i) => ({
+    id: `q${day}-${i}`,
+    speciesId: s.id,
+    count: s.rarity >= 3 ? 1 : rng.int(2, 3),
+    rarity: s.rarity,
+    done: 0,
+    claimed: false,
+  }));
+}
+
+export function newGame(seed = 'tide-and-timber') {
+  const state = {
+    version: 2,
+    seed,
+    day: 1,
+    minute: DAY_START_MIN,
+    money: 40,
+    spotId: 'pond',
+    unlockedSpots: ['pond'],
+    gear: { rod: 0, lure: 0, bait: 0, line: 0, creel: 0 },
+    creel: [],
+    logbook: {},
+    quests: [],
+    weather: 'clear',
+    casts: 0,
+    caught: 0,
+    earnedToday: 0,
+    bestDay: 0,
+    totalEarned: 0,
+  };
+  startDay(state);
+  return state;
+}
+
+export function startDay(state) {
+  state.minute = DAY_START_MIN;
+  state.weather = weatherForDay(state.seed, state.day);
+  state.quests = questsForDay(state.seed, state.day, state.unlockedSpots);
+  state.earnedToday = 0;
+  return state;
+}
+
+export function advanceMinutes(state, minutes) {
+  state.minute = Math.min(DAY_END_MIN, state.minute + minutes);
+  return state.minute >= DAY_END_MIN;
+}
+
+export function minutesLeftInDay(state) {
+  return Math.max(0, DAY_END_MIN - state.minute);
+}
+
+export function castsLeftEstimate(state) {
+  return Math.floor(minutesLeftInDay(state) / 12);
+}
+
+export function recordCatch(state, catchEntry) {
+  state.creel.push(catchEntry);
+  state.caught += 1;
+  const book = state.logbook[catchEntry.speciesId] ?? { count: 0, bestKg: 0, bestCm: 0, shiny: 0 };
+  const isRecord = catchEntry.weightKg > book.bestKg;
+  book.count += 1;
+  book.bestKg = Math.max(book.bestKg, catchEntry.weightKg);
+  book.bestCm = Math.max(book.bestCm, catchEntry.lengthCm);
+  if (catchEntry.shiny) book.shiny += 1;
+  state.logbook[catchEntry.speciesId] = book;
+  for (const q of state.quests) {
+    if (q.speciesId === catchEntry.speciesId && !q.claimed) q.done = Math.min(q.count, q.done + 1);
+  }
+  return { isRecord, isNew: book.count === 1 };
+}
+
+export function claimQuest(state, questId) {
+  const quest = state.quests.find((q) => q.id === questId);
+  if (!quest || quest.claimed || quest.done < quest.count) return 0;
+  quest.claimed = true;
+  const reward = questReward(quest);
+  state.money += reward;
+  state.earnedToday += reward;
+  state.totalEarned += reward;
+  return reward;
+}
+
+export function sellCreel(state, priceOf) {
+  const total = state.creel.reduce((sum, c) => sum + priceOf(c), 0);
+  state.creel = [];
+  state.money += total;
+  state.earnedToday += total;
+  state.totalEarned += total;
+  return total;
+}
+
+export function buyGear(state, lineId, cost) {
+  if (cost === null || state.money < cost) return false;
+  state.money -= cost;
+  state.gear[lineId] += 1;
+  return true;
+}
+
+export function unlockSpot(state, spotId) {
+  const spot = SPOTS.find((s) => s.id === spotId);
+  if (!spot || state.unlockedSpots.includes(spotId) || state.money < spot.unlock) return false;
+  state.money -= spot.unlock;
+  state.unlockedSpots.push(spotId);
+  return true;
+}
+
+export function daySummary(state) {
+  const goal = dayGoal(state.day);
+  return {
+    day: state.day,
+    earned: state.earnedToday,
+    goal,
+    goalMet: state.earnedToday >= goal,
+    caught: state.caught,
+    money: state.money,
+    speciesKnown: Object.keys(state.logbook).length,
+  };
+}
+
+export function endDay(state) {
+  const summary = daySummary(state);
+  state.bestDay = Math.max(state.bestDay, state.earnedToday);
+  state.day += 1;
+  state.caught = 0;
+  startDay(state);
+  return summary;
+}
+
+export function serialize(state) {
+  return JSON.stringify(state);
+}
+
+export function deserialize(text) {
+  const parsed = JSON.parse(text);
+  if (!parsed || parsed.version !== 2) return null;
+  return parsed;
+}
+
+export function saveTo(storage, state) {
+  storage.setItem('tide-and-timber-save', serialize(state));
+}
+
+export function loadFrom(storage) {
+  const text = storage.getItem('tide-and-timber-save');
+  if (!text) return null;
+  try {
+    return deserialize(text);
+  } catch {
+    return null;
   }
 }
 
-export function advanceClock(s, minutes) {
-  s.clockMin += minutes;
-  // Weather drifts roughly every two in-game hours.
-  if (s.rng.chance(minutes / 130)) s.weatherIndex = s.rng.int(0, WEATHERS.length - 1);
-  return s.clockMin >= DAY_END_MIN;
-}
-
-export function recordCatch(s, rec) {
-  s.creel.push(rec);
-  s.dayCatches.push(rec);
-  s.lifetimeCatches += 1;
-  const entry = s.logbook[rec.speciesId] || { count: 0, bestKg: 0, bestCm: 0, shiny: false };
-  entry.count += 1;
-  entry.bestKg = Math.max(entry.bestKg, rec.kg);
-  entry.bestCm = Math.max(entry.bestCm, rec.cm);
-  entry.shiny = entry.shiny || rec.shiny;
-  s.logbook[rec.speciesId] = entry;
-  return entry;
-}
-
-export function sellCreel(s, valueOf) {
-  let total = 0;
-  for (const rec of s.creel) total += valueOf(rec);
-  s.money += total;
-  s.dayEarnings += total;
-  s.lifetimeEarnings += total;
-  const n = s.creel.length;
-  s.creel = [];
-  return { total, count: n };
-}
-
-export function startNextDay(s) {
-  s.day += 1;
-  s.clockMin = DAY_START_MIN;
-  s.dayCatches = [];
-  s.dayEarnings = 0;
-  s.castsToday = 0;
-  s.lastCatch = null;
-  s.phase = "aim";
-  s.quests = generateQuests(createRng((s.seed ^ (s.day * 2654435761)) >>> 0), s.unlockedSpots);
-  s.weatherIndex = s.rng.int(0, WEATHERS.length - 1);
-  seedAmbient(s);
-}
-
-// ---- persistence (pure shaping; storage access lives in main.js) ----
-export function serializeSave(s) {
-  return {
-    v: 1, seed: s.seed, day: s.day, money: s.money, spotId: s.spotId,
-    unlockedSpots: s.unlockedSpots.slice(), owned: { ...s.owned },
-    logbook: JSON.parse(JSON.stringify(s.logbook)),
-    lifetimeCatches: s.lifetimeCatches, lifetimeEarnings: s.lifetimeEarnings,
-  };
-}
-
-export function applySave(s, data) {
-  if (!data || data.v !== 1) return false;
-  s.day = Math.max(1, data.day | 0);
-  s.money = Math.max(0, data.money | 0);
-  s.spotId = data.spotId || "pond";
-  s.unlockedSpots = Array.isArray(data.unlockedSpots) && data.unlockedSpots.length ? data.unlockedSpots.slice() : ["pond"];
-  s.owned = { rod: 0, line: 0, lure: 0, bait: 0, creel: 0, ...(data.owned || {}) };
-  s.logbook = data.logbook || {};
-  s.lifetimeCatches = data.lifetimeCatches | 0;
-  s.lifetimeEarnings = data.lifetimeEarnings | 0;
-  s.quests = generateQuests(createRng((s.seed ^ (s.day * 2654435761)) >>> 0), s.unlockedSpots);
-  return true;
+export function spotSpeciesCount(spotId) {
+  return speciesAtSpot(spotId).length;
 }

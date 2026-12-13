@@ -1,94 +1,106 @@
-// Shop catalogue and quest generation. Gear tiers change real numbers the minigame reads:
-// rod tension tolerance, lure bite speed, bait luck, line strength, creel capacity.
+// Money and gear. Five gear lines, four tiers each; every tier is a real,
+// measurable improvement the minigame reads (cast reach, bite rate, tension
+// tolerance, reel speed, creel capacity).
 
-export const GEAR = [
-  { id: "rod", name: "Rod", icon: "rod", tiers: [
-    { name: "Bamboo Rod", cost: 0, desc: "Trusty bamboo. Tension tolerance 1.0x." },
-    { name: "Graphite Rod", cost: 150, desc: "Stiffer blank. Tension tolerance 1.25x, faster reel." },
-    { name: "Carbon Pro Rod", cost: 450, desc: "Tournament carbon. Tolerance 1.5x, quick reel." },
-    { name: "Titanium Master Rod", cost: 1200, desc: "Feather-light titanium. Tolerance 1.85x." },
-  ]},
-  { id: "line", name: "Line", icon: "line", tiers: [
-    { name: "8 lb Mono", cost: 0, desc: "Everyday monofilament." },
-    { name: "14 lb Braid", cost: 90, desc: "Braided line resists snap-outs." },
-    { name: "22 lb Fluorocarbon", cost: 280, desc: "Nearly invisible, very strong." },
-    { name: "32 lb Pro Braid", cost: 700, desc: "Built for marlin-class fights." },
-  ]},
-  { id: "lure", name: "Lure", icon: "lure", tiers: [
-    { name: "Worm & Bobber", cost: 0, desc: "The classic. Bites at normal speed." },
-    { name: "Spinner Lure", cost: 110, desc: "Flash draws strikes 20% faster." },
-    { name: "Glow Jig", cost: 320, desc: "Glows deep; bites 40% faster, better at night." },
-    { name: "Hologram Swimbait", cost: 850, desc: "Lifelike action; bites 65% faster." },
-  ]},
-  { id: "bait", name: "Bait & Luck", icon: "bait", tiers: [
-    { name: "Garden Worms", cost: 0, desc: "Honest worms, honest fish." },
-    { name: "Scented Dough", cost: 80, desc: "A whiff of luck for rarer fish." },
-    { name: "Shrimp Mix", cost: 240, desc: "Rare fish notice. Luck up." },
-    { name: "Golden Bait", cost: 650, desc: "Legendaries sniff the air. Max luck." },
-  ]},
-  { id: "creel", name: "Creel", icon: "creel", tiers: [
-    { name: "Wicker Creel", cost: 0, desc: "Holds 8 fish before you must sell." },
-    { name: "Insulated Box", cost: 100, desc: "Holds 14 fish." },
-    { name: "Pro Livewell", cost: 300, desc: "Holds 22 fish, keeps them fresh." },
-    { name: "Tournament Livewell", cost: 750, desc: "Holds 34 fish." },
-  ]},
+import { SPECIES_BY_ID } from './fish-data.js';
+
+export const GEAR_LINES = [
+  {
+    id: 'rod', name: 'Rod', icon: '🎣',
+    tiers: [
+      { name: 'Bamboo Rod', cost: 0, castReach: 1.0 },
+      { name: 'Cedar Rod', cost: 90, castReach: 1.12 },
+      { name: 'Carbon Rod', cost: 260, castReach: 1.25 },
+      { name: 'Heron King Rod', cost: 650, castReach: 1.4 },
+    ],
+  },
+  {
+    id: 'lure', name: 'Lure', icon: '🪝',
+    tiers: [
+      { name: 'Plain Hook', cost: 0, biteRate: 1.0 },
+      { name: 'Feather Fly', cost: 70, biteRate: 1.15 },
+      { name: 'Silver Spoon', cost: 220, biteRate: 1.32 },
+      { name: 'Moon Moth Lure', cost: 540, biteRate: 1.5 },
+    ],
+  },
+  {
+    id: 'bait', name: 'Bait', icon: '🪱',
+    tiers: [
+      { name: 'Bread Crumb', cost: 0, rarityBias: 1.0 },
+      { name: 'Garden Worm', cost: 80, rarityBias: 1.12 },
+      { name: 'Shrimp Paste', cost: 240, rarityBias: 1.28 },
+      { name: 'Golden Roe', cost: 600, rarityBias: 1.45 },
+    ],
+  },
+  {
+    id: 'line', name: 'Line', icon: '🧵',
+    tiers: [
+      { name: 'Cotton Line', cost: 0, tensionCap: 1.0 },
+      { name: 'Braided Line', cost: 100, tensionCap: 1.18 },
+      { name: 'Steel Leader', cost: 300, tensionCap: 1.38 },
+      { name: 'Ghost Silk Line', cost: 720, tensionCap: 1.6 },
+    ],
+  },
+  {
+    id: 'creel', name: 'Creel', icon: '🧺',
+    tiers: [
+      { name: 'Cloth Sack', cost: 0, capacity: 8 },
+      { name: 'Wicker Creel', cost: 85, capacity: 14 },
+      { name: 'Iced Chest', cost: 250, capacity: 22 },
+      { name: 'Marlin Vault', cost: 620, capacity: 34 },
+    ],
+  },
 ];
 
-export function gearById(id) { return GEAR.find((g) => g.id === id); }
+export const GEAR_BY_ID = Object.fromEntries(GEAR_LINES.map((g) => [g.id, g]));
 
-// Derived stats from owned tiers. Pure function so tests can pin the math.
-export function deriveStats(owned) {
-  const rod = owned.rod || 0, line = owned.line || 0, lure = owned.lure || 0, bait = owned.bait || 0, creel = owned.creel || 0;
-  return {
-    tensionTolerance: [1.0, 1.25, 1.5, 1.85][rod],
-    reelSpeed: [1.0, 1.15, 1.3, 1.5][rod],
-    lineStrength: [1.0, 1.3, 1.65, 2.1][line],
-    biteSpeed: [1.0, 1.2, 1.4, 1.65][lure],
-    nightBite: [1.0, 1.05, 1.3, 1.45][lure],
-    luck: [0, 0.18, 0.38, 0.65][bait],
-    creelCapacity: [8, 14, 22, 34][creel],
-  };
-}
-
-export function nextTierCost(owned, gearId) {
-  const g = gearById(gearId);
-  const tier = owned[gearId] || 0;
-  if (!g || tier >= g.tiers.length - 1) return null;
-  return g.tiers[tier + 1].cost;
-}
-
-// Daily quests: three orders generated from the day seed. Each wants N fish of a species (or any
-// fish of a rarity) and pays a bonus on completion. Pure + seeded so tests can verify them.
-import { FISH } from "./fish-data.js";
-
-export function generateQuests(rng, unlockedSpotIds) {
-  const pool = FISH.filter((f) => f.spots.some((s) => unlockedSpotIds.includes(s)) && f.rarity !== "legendary");
-  const quests = [];
-  const used = new Set();
-  for (let i = 0; i < 3; i++) {
-    let sp = rng.pick(pool);
-    let guard = 0;
-    while (used.has(sp.id) && guard++ < 20) sp = rng.pick(pool);
-    used.add(sp.id);
-    const count = sp.rarity === "common" ? rng.int(2, 4) : sp.rarity === "uncommon" ? rng.int(1, 3) : rng.int(1, 2);
-    const base = sp.pricePerKg * ((sp.kg[0] + sp.kg[1]) / 2);
-    const reward = Math.round(base * count * 1.6) + 15;
-    quests.push({ speciesId: sp.id, speciesName: sp.name, count, progress: 0, reward, done: false });
-  }
-  return quests;
-}
-
-export function questProgress(quests, catchRecord) {
-  let completedReward = 0;
-  for (const q of quests) {
-    if (q.done) continue;
-    if (q.speciesId === catchRecord.speciesId) {
-      q.progress += 1;
-      if (q.progress >= q.count) { q.done = true; completedReward += q.reward; }
+export function gearStats(gear) {
+  const stats = { castReach: 1, biteRate: 1, rarityBias: 1, tensionCap: 1, capacity: 8, reelSpeed: 1 };
+  for (const line of GEAR_LINES) {
+    const tier = line.tiers[gear[line.id] ?? 0];
+    for (const key of Object.keys(stats)) {
+      if (tier[key] !== undefined) stats[key] = tier[key];
     }
   }
-  return completedReward;
+  stats.reelSpeed = 0.9 + 0.12 * (gear.rod ?? 0);
+  return stats;
 }
 
-export const DAY_GOAL_BASE = 260;
-export function dayGoal(day) { return DAY_GOAL_BASE + (day - 1) * 140; }
+export function nextTierCost(gear, lineId) {
+  const line = GEAR_BY_ID[lineId];
+  const tier = gear[lineId] ?? 0;
+  if (tier >= line.tiers.length - 1) return null;
+  return line.tiers[tier + 1].cost;
+}
+
+export function fishPrice(catchEntry) {
+  const species = SPECIES_BY_ID[catchEntry.speciesId];
+  let price = species.price * catchEntry.weightKg;
+  if (catchEntry.shiny) price *= 4;
+  if (catchEntry.trophy) price *= 1.25;
+  return Math.round(price);
+}
+
+export function creelValue(creel) {
+  return creel.reduce((sum, c) => sum + fishPrice(c), 0);
+}
+
+export function dayGoal(day) {
+  return 260 + (day - 1) * 140;
+}
+
+export function questReward(quest) {
+  return 40 + quest.count * 25 + quest.rarity * 20;
+}
+
+// One-line gear summary for HUDs and test output, e.g. "Rod 2 · Lure 1".
+export function gearSummary(gear) {
+  return GEAR_LINES.map((line) => `${line.name} ${gear[line.id] ?? 0}`).join(' · ');
+}
+
+export function totalGearValue(gear) {
+  return GEAR_LINES.reduce((sum, line) => {
+    const tier = gear[line.id] ?? 0;
+    return sum + line.tiers.slice(1, tier + 1).reduce((s, t) => s + t.cost, 0);
+  }, 0);
+}
