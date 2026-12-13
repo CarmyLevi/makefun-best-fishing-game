@@ -74,6 +74,12 @@ export const SFX = {
   coin() { tone({ freq: 988, dur: 0.06, gain: 0.08 }); tone({ freq: 1319, dur: 0.12, gain: 0.08, delay: 0.05 }); },
   buy() { tone({ freq: 784, dur: 0.08, gain: 0.09 }); tone({ freq: 1047, dur: 0.14, gain: 0.09, delay: 0.07 }); },
   quest() { [587, 880].forEach((f, i) => tone({ freq: f, type: 'triangle', dur: 0.14, gain: 0.1, delay: i * 0.1 })); },
+  // combo tier-up: a rising arpeggio that climbs with the tier
+  combo(tier = 1) { const base = 523 * Math.pow(1.122, tier); [0, 4, 7, 12].forEach((s, i) => tone({ freq: base * Math.pow(2, s / 12), type: 'triangle', dur: 0.15, gain: 0.1, delay: i * 0.06 })); },
+  // feeding rush: a bubbling swell as the water boils
+  rush() { noise({ dur: 0.6, gain: 0.07, lowpass: 1600 }); [392, 523, 659].forEach((f, i) => tone({ freq: f, type: 'sine', dur: 0.2, gain: 0.07, delay: i * 0.09 })); },
+  // boss enrage: a low saw growl under the splash
+  enrage() { tone({ freq: 98, end: 65, type: 'sawtooth', dur: 0.5, gain: 0.12 }); noise({ dur: 0.4, gain: 0.1, lowpass: 600 }); },
   denied() { tone({ freq: 220, end: 160, type: 'square', dur: 0.15, gain: 0.07 }); },
   dayEnd() { [392, 330, 262].forEach((f, i) => tone({ freq: f, type: 'triangle', dur: 0.22, gain: 0.09, delay: i * 0.14 })); },
 };

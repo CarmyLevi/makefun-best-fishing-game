@@ -4,23 +4,21 @@
 // motion so screenshots are deterministic at a fixed t.
 
 import { SPECIES_BY_ID, RARITY_NAMES, BOSS_LORE } from './fish-data.js';
-import { GEAR_LINES, fishPrice, creelValue, dayGoal } from './economy.js';
-import { clockLabel, phaseForMinute, effectiveWeather, activeFront, bossActive, tournamentStanding, aquariumList } from './state.js';
-import { BOSS_PHASES } from './minigame.js';
+import { GEAR_LINES, fishPrice, creelValue, dayGoal, comboLabel, comboTier, comboBonus, nextComboAt } from './economy.js';
+import { clockLabel, phaseForMinute, effectiveWeather, activeFront, activeRush, rushMinutesLeft, bossActive, tournamentStanding, aquariumList, skyAt, sunPosition, trophyWall, rivalTaunt } from './state.js';
+import { BOSS_PHASES, bossEnraged } from './minigame.js';
+import { SPOTS } from './spots.js';
 
 export const W = 1280;
 export const H = 800;
 
-const PHASE_TINT = {
-  dawn: { sky: 'rgba(255,183,120,0.25)', sunY: 250, dark: 0 },
-  day: { sky: 'rgba(255,255,255,0)', sunY: 90, dark: 0 },
-  dusk: { sky: 'rgba(255,120,70,0.38)', sunY: 292, dark: 0.1 },
-  night: { sky: 'rgba(10,16,60,0.45)', sunY: 110, dark: 0.35 },
-};
-
 function isGoldenHour(view) {
   const phase = phaseForMinute(view.state.minute);
   return phase === 'dusk' || phase === 'dawn' || effectiveWeather(view.state) === 'golden';
+}
+
+function isNight(view) {
+  return phaseForMinute(view.state.minute) === 'night';
 }
 
 function rr(ctx, x, y, w, h, r) {
@@ -65,16 +63,25 @@ export function drawFish(ctx, species, x, y, size, { shiny = false, flip = false
   ctx.lineTo(-len * 0.68, hgt * 0.62);
   ctx.closePath();
   ctx.fill();
-  // body
-  ctx.beginPath();
-  ctx.moveTo(-len * 0.45, 0);
-  ctx.quadraticCurveTo(-len * 0.1, -hgt * 0.62, len * 0.3, -hgt * 0.4);
-  ctx.quadraticCurveTo(len * 0.52, -hgt * 0.12, len * 0.52, 0);
-  ctx.quadraticCurveTo(len * 0.52, hgt * 0.12, len * 0.3, hgt * 0.4);
-  ctx.quadraticCurveTo(-len * 0.1, hgt * 0.62, -len * 0.45, 0);
-  ctx.closePath();
-  ctx.fillStyle = bodyCol;
-  ctx.fill();
+  // body — a Path2D so patterns clip to the body itself, filled with a
+  // vertical gradient (lit back, deep flank) instead of a flat colour
+  const body = new Path2D();
+  body.moveTo(-len * 0.45, 0);
+  body.quadraticCurveTo(-len * 0.1, -hgt * 0.62, len * 0.3, -hgt * 0.4);
+  body.quadraticCurveTo(len * 0.52, -hgt * 0.12, len * 0.52, 0);
+  body.quadraticCurveTo(len * 0.52, hgt * 0.12, len * 0.3, hgt * 0.4);
+  body.quadraticCurveTo(-len * 0.1, hgt * 0.62, -len * 0.45, 0);
+  body.closePath();
+  if (silhouette) {
+    ctx.fillStyle = bodyCol;
+  } else {
+    const bg = ctx.createLinearGradient(0, -hgt * 0.62, 0, hgt * 0.62);
+    bg.addColorStop(0, `hsl(${hue} 60% ${shiny ? 72 : 60}%)`);
+    bg.addColorStop(0.45, bodyCol);
+    bg.addColorStop(1, `hsl(${hue} 55% ${shiny ? 48 : 34}%)`);
+    ctx.fillStyle = bg;
+  }
+  ctx.fill(body);
   // belly
   ctx.beginPath();
   ctx.moveTo(-len * 0.4, hgt * 0.12);
@@ -92,24 +99,24 @@ export function drawFish(ctx, species, x, y, size, { shiny = false, flip = false
 
   if (!silhouette) {
     ctx.save();
-    ctx.clip();
+    ctx.clip(body);
     if (species.body.pattern === 'stripes') {
-      ctx.fillStyle = 'rgba(20,30,40,0.35)';
-      for (let i = 0; i < 4; i++) ctx.fillRect(-len * 0.3 + i * len * 0.16, -hgt * 0.6, len * 0.05, hgt * 1.2);
+      ctx.fillStyle = 'rgba(15,25,35,0.42)';
+      for (let i = 0; i < 4; i++) ctx.fillRect(-len * 0.3 + i * len * 0.16, -hgt * 0.6, len * 0.055, hgt * 1.2);
     } else if (species.body.pattern === 'spots') {
-      ctx.fillStyle = 'rgba(20,30,40,0.4)';
-      for (let i = 0; i < 9; i++) {
+      ctx.fillStyle = 'rgba(15,25,35,0.45)';
+      for (let i = 0; i < 11; i++) {
         ctx.beginPath();
-        ctx.arc(-len * 0.35 + (i % 5) * len * 0.16, -hgt * 0.25 + Math.floor(i / 5) * hgt * 0.4, size * 0.035, 0, Math.PI * 2);
+        ctx.arc(-len * 0.35 + (i % 5) * len * 0.16, -hgt * 0.28 + Math.floor(i / 5) * hgt * 0.32, size * 0.04, 0, Math.PI * 2);
         ctx.fill();
       }
     } else if (species.body.pattern === 'scales') {
-      ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-      ctx.lineWidth = 1.2;
-      for (let rI = 0; rI < 3; rI++) {
-        for (let cI = 0; cI < 6; cI++) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+      ctx.lineWidth = Math.max(1.2, size * 0.012);
+      for (let rI = 0; rI < 4; rI++) {
+        for (let cI = 0; cI < 7; cI++) {
           ctx.beginPath();
-          ctx.arc(-len * 0.32 + cI * len * 0.12, -hgt * 0.3 + rI * hgt * 0.3, size * 0.07, 0, Math.PI);
+          ctx.arc(-len * 0.34 + cI * len * 0.115 + (rI % 2) * len * 0.05, -hgt * 0.34 + rI * hgt * 0.22, size * 0.075, 0, Math.PI);
           ctx.stroke();
         }
       }
@@ -143,65 +150,120 @@ export function drawFish(ctx, species, x, y, size, { shiny = false, flip = false
   ctx.restore();
 }
 
+// Aurora ribbons: layered translucent sine curtains in green/teal/violet
+// with vertical ray striations. Only over the fjord after dark — the spot's
+// signature, and the cover's instant break from every dusk-lantern scene.
+function drawAurora(ctx, view, strength = 1) {
+  const { t } = view;
+  const ribbons = [
+    { baseY: 84, amp: 28, thick: 64, col: '110,242,192', alpha: 0.5, speed: 0.22, phase: 0 },
+    { baseY: 132, amp: 36, thick: 84, col: '84,210,240', alpha: 0.38, speed: 0.16, phase: 2.1 },
+    { baseY: 52, amp: 20, thick: 42, col: '168,140,250', alpha: 0.3, speed: 0.3, phase: 4.2 },
+  ];
+  for (const r of ribbons) {
+    ctx.beginPath();
+    for (let x = -20; x <= W + 20; x += 16) {
+      const y = r.baseY + Math.sin(x * 0.006 + t * r.speed + r.phase) * r.amp + Math.sin(x * 0.017 - t * r.speed * 0.7) * 8;
+      if (x === -20) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    for (let x = W + 20; x >= -20; x -= 16) {
+      const y = r.baseY + r.thick + Math.sin(x * 0.006 + t * r.speed + r.phase) * r.amp + Math.sin(x * 0.017 - t * r.speed * 0.7) * 8;
+      ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    const g = ctx.createLinearGradient(0, r.baseY - 10, 0, r.baseY + r.thick + 30);
+    g.addColorStop(0, `rgba(${r.col},0)`);
+    g.addColorStop(0.35, `rgba(${r.col},${r.alpha * strength})`);
+    g.addColorStop(1, `rgba(${r.col},0)`);
+    ctx.fillStyle = g;
+    ctx.fill();
+    // ray striations hanging from the ribbon's lower edge
+    ctx.strokeStyle = `rgba(${r.col},${0.16 * strength})`;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (let x = 10; x < W; x += 26) {
+      const y = r.baseY + r.thick * 0.6 + Math.sin(x * 0.006 + t * r.speed + r.phase) * r.amp;
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + 3, y + 26 + 10 * Math.sin(x * 0.05 + t));
+    }
+    ctx.stroke();
+  }
+}
+
 function drawSky(ctx, view) {
   const { spot, state, t } = view;
   const phase = phaseForMinute(state.minute);
-  const tint = PHASE_TINT[phase];
   const weather = effectiveWeather(state);
+  const sky = skyAt(state.minute);
+  const sun = sunPosition(state.minute);
   const grad = ctx.createLinearGradient(0, 0, 0, 330);
   if (weather === 'storm') {
     grad.addColorStop(0, '#2e3748');
     grad.addColorStop(0.6, '#5a4a5e');
     grad.addColorStop(1, '#8a6a6a');
-  } else if (phase === 'dusk') {
-    grad.addColorStop(0, '#3b3a6e');
-    grad.addColorStop(0.45, '#9a4a72');
-    grad.addColorStop(0.78, '#e8744a');
-    grad.addColorStop(1, '#ffb35c');
-  } else if (phase === 'dawn') {
-    grad.addColorStop(0, '#5a6aa8');
-    grad.addColorStop(0.6, '#e89a7a');
-    grad.addColorStop(1, '#ffd9a0');
   } else if (weather === 'fog') {
     grad.addColorStop(0, '#aebfc4');
     grad.addColorStop(1, '#e3ecec');
+  } else if (spot.scenery.aurora && (phase === 'night' || phase === 'dusk')) {
+    grad.addColorStop(0, '#060f2a');
+    grad.addColorStop(0.55, '#0d2a4a');
+    grad.addColorStop(1, '#1d5a6e');
   } else {
-    grad.addColorStop(0, spot.palette.skyTop);
-    grad.addColorStop(1, spot.palette.skyBottom);
+    grad.addColorStop(0, sky.top);
+    grad.addColorStop(0.72, sky.horizon);
+    grad.addColorStop(1, sky.horizon);
   }
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, W, 330);
-  // sun or moon (at dusk the sun sits centre-frame, sinking between peaks)
-  const sunX = phase === 'dusk' ? 620 : 1050;
-  const sunY = phase === 'dusk' ? 248 : tint.sunY;
-  if (phase === 'night') {
-    ctx.fillStyle = '#f4f1d8';
-    ctx.beginPath(); ctx.arc(sunX, tint.sunY, 30, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = spot.palette.skyTop;
-    ctx.beginPath(); ctx.arc(sunX + 14, tint.sunY - 8, 26, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,0.85)';
-    for (let i = 0; i < 40; i++) {
-      const sx = (i * 173) % W;
-      const sy = (i * 67) % 200;
-      ctx.fillRect(sx, sy, 2, 2);
+  const night = phase === 'night';
+  // stars fade in with darkness
+  if (sky.dark > 0.08 && weather !== 'storm') {
+    ctx.fillStyle = `rgba(255,255,255,${Math.min(0.9, sky.dark * 2.4)})`;
+    for (let i = 0; i < 70; i++) {
+      const sx = (i * 173 + 41) % W;
+      const sy = (i * 67 + 13) % 210;
+      const tw = 1 + ((i * 7) % 3 === 0 ? 1 : 0);
+      ctx.fillRect(sx, sy, tw, tw);
     }
+  }
+  if (spot.scenery.aurora && (night || phase === 'dusk') && weather !== 'storm') {
+    drawAurora(ctx, view, night ? 1 : 0.55);
+  }
+  if (night) {
+    // full moon, high over the fjord, with a halo
+    const mx = 880;
+    const my = 92;
+    const halo = ctx.createRadialGradient(mx, my, 10, mx, my, 150);
+    halo.addColorStop(0, 'rgba(230,242,255,0.5)');
+    halo.addColorStop(1, 'rgba(230,242,255,0)');
+    ctx.fillStyle = halo;
+    ctx.fillRect(mx - 160, my - 160, 320, 320);
+    ctx.fillStyle = '#f4f6e8';
+    ctx.beginPath(); ctx.arc(mx, my, 34, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(190,200,190,0.5)';
+    ctx.beginPath(); ctx.arc(mx - 10, my + 6, 7, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(mx + 12, my - 9, 5, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(mx + 4, my + 14, 4, 0, Math.PI * 2); ctx.fill();
   } else if (weather !== 'fog' && weather !== 'storm') {
-    const sunR = phase === 'dusk' ? 56 : phase === 'dawn' ? 40 : 30;
-    const glow = ctx.createRadialGradient(sunX, sunY, 8, sunX, sunY, phase === 'dusk' ? 280 : 130);
-    glow.addColorStop(0, phase === 'dusk' ? 'rgba(255,180,90,0.95)' : 'rgba(255,243,176,0.95)');
-    glow.addColorStop(0.35, phase === 'dusk' ? 'rgba(255,140,80,0.5)' : 'rgba(255,243,176,0.45)');
+    // the sun rides its arc across the day; low sun = big warm disc
+    const low = sun.elevation < 0.35;
+    const sunR = low ? 52 : 30;
+    const glow = ctx.createRadialGradient(sun.x, sun.y, 8, sun.x, sun.y, low ? 270 : 130);
+    glow.addColorStop(0, low ? 'rgba(255,180,90,0.95)' : 'rgba(255,243,176,0.95)');
+    glow.addColorStop(0.35, low ? 'rgba(255,140,80,0.5)' : 'rgba(255,243,176,0.45)');
     glow.addColorStop(1, 'rgba(255,243,176,0)');
     ctx.fillStyle = glow;
-    ctx.fillRect(sunX - 290, sunY - 290, 580, 580);
-    ctx.fillStyle = phase === 'dusk' ? '#ffd27a' : spot.palette.sun;
-    ctx.beginPath(); ctx.arc(sunX, sunY, sunR, 0, Math.PI * 2); ctx.fill();
-    if (phase === 'dusk') {
-      ctx.fillStyle = 'rgba(255,120,70,0.55)';
-      ctx.beginPath(); ctx.arc(sunX, sunY + 18, sunR, 0, Math.PI); ctx.fill();
+    ctx.fillRect(sun.x - 290, sun.y - 290, 580, 580);
+    ctx.fillStyle = low ? '#ffd27a' : spot.palette.sun;
+    ctx.beginPath(); ctx.arc(sun.x, sun.y, sunR, 0, Math.PI * 2); ctx.fill();
+    if (low) {
+      ctx.fillStyle = 'rgba(255,120,70,0.5)';
+      ctx.beginPath(); ctx.arc(sun.x, sun.y + 16, sunR, 0, Math.PI); ctx.fill();
     }
   }
   // clouds
-  ctx.fillStyle = weather === 'storm' ? 'rgba(52,64,82,0.92)' : weather === 'cloud' || weather === 'rain' ? 'rgba(230,238,244,0.85)' : phase === 'dusk' ? 'rgba(255,180,140,0.75)' : 'rgba(255,255,255,0.8)';
+  ctx.fillStyle = weather === 'storm' ? 'rgba(52,64,82,0.92)' : weather === 'cloud' || weather === 'rain' ? 'rgba(230,238,244,0.85)' : night ? 'rgba(40,60,90,0.55)' : phase === 'dusk' ? 'rgba(255,180,140,0.75)' : 'rgba(255,255,255,0.8)';
   for (let i = 0; i < 5; i++) {
     const cx = ((i * 290 + t * (6 + i * 2)) % (W + 260)) - 130;
     const cy = 46 + (i % 3) * 38;
@@ -212,7 +274,7 @@ function drawSky(ctx, view) {
     ctx.fill();
   }
   // birds
-  if (phase !== 'night') {
+  if (!night) {
     ctx.strokeStyle = 'rgba(30,50,60,0.7)';
     ctx.lineWidth = 2;
     for (let i = 0; i < 3; i++) {
@@ -226,8 +288,6 @@ function drawSky(ctx, view) {
       ctx.stroke();
     }
   }
-  ctx.fillStyle = tint.sky;
-  ctx.fillRect(0, 0, W, 330);
 }
 
 function drawShore(ctx, view) {
@@ -235,6 +295,38 @@ function drawShore(ctx, view) {
   const p = spot.palette;
   const phase = phaseForMinute(view.state.minute);
   const dusk = phase === 'dusk' || phase === 'night';
+  // glacier wall at the fjord: a pale blue ice face with crevasse streaks,
+  // calving chunks at the waterline — the fjord's landmark
+  if (spot.scenery.glacier) {
+    const gg = ctx.createLinearGradient(0, 150, 0, 335);
+    gg.addColorStop(0, '#dff2fb');
+    gg.addColorStop(0.6, '#9fd0e8');
+    gg.addColorStop(1, '#5e9cc4');
+    ctx.fillStyle = gg;
+    ctx.beginPath();
+    ctx.moveTo(760, 335);
+    ctx.lineTo(820, 210);
+    ctx.lineTo(900, 168);
+    ctx.lineTo(1010, 196);
+    ctx.lineTo(1090, 158);
+    ctx.lineTo(1190, 205);
+    ctx.lineTo(1280, 190);
+    ctx.lineTo(1280, 335);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(70,130,170,0.55)';
+    ctx.lineWidth = 2.5;
+    for (let i = 0; i < 7; i++) {
+      const gx = 850 + i * 58;
+      ctx.beginPath();
+      ctx.moveTo(gx, 205 + (i % 3) * 18);
+      ctx.lineTo(gx - 12, 300);
+      ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.beginPath(); ctx.ellipse(900, 172, 46, 10, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(1090, 162, 52, 11, 0, 0, Math.PI * 2); ctx.fill();
+  }
   // far mountain layer (snow-kissed ridge at golden hour)
   ctx.fillStyle = dusk ? '#4a4470' : '#9db8cc';
   ctx.beginPath();
@@ -293,13 +385,20 @@ function drawWater(ctx, view) {
   const phase = phaseForMinute(state.minute);
   const weather = effectiveWeather(state);
   const grad = ctx.createLinearGradient(0, 330, 0, H);
-  if (phase === 'dusk') {
-    grad.addColorStop(0, '#c96a5a');
-    grad.addColorStop(0.25, '#7a5a7e');
-    grad.addColorStop(1, '#1c3a54');
+  if (spot.scenery.aurora && phase === 'night' && weather !== 'storm') {
+    grad.addColorStop(0, '#14506e');
+    grad.addColorStop(0.3, '#0d3a58');
+    grad.addColorStop(1, '#04182e');
   } else if (weather === 'storm') {
     grad.addColorStop(0, '#4a6a7e');
     grad.addColorStop(1, '#142c3e');
+  } else if (phase === 'dusk') {
+    grad.addColorStop(0, '#c96a5a');
+    grad.addColorStop(0.25, '#7a5a7e');
+    grad.addColorStop(1, '#1c3a54');
+  } else if (phase === 'night') {
+    grad.addColorStop(0, '#1c4a66');
+    grad.addColorStop(1, '#081e33');
   } else if (weather === 'fog') {
     grad.addColorStop(0, '#9db8bc');
     grad.addColorStop(1, '#4a707c');
@@ -309,22 +408,64 @@ function drawWater(ctx, view) {
   }
   ctx.fillStyle = grad;
   ctx.fillRect(0, 330, W, H - 330);
-  // sun reflection path (the golden road to the horizon): broken dashes that
-  // widen and scatter as they come toward the viewer
-  const pathX = phase === 'dusk' ? 620 : 1050;
-  const pathAlpha = phase === 'dusk' ? 0.55 : 0.16;
+  // aurora shimmer on the fjord water: green/teal/violet light pooling
+  if (spot.scenery.aurora && phase === 'night' && weather !== 'storm') {
+    const pools = [
+      { x: 300, col: '110,242,192' },
+      { x: 640, col: '84,210,240' },
+      { x: 980, col: '168,140,250' },
+    ];
+    for (const pool of pools) {
+      for (let i = 0; i < 16; i++) {
+        const gy = 348 + i * 24;
+        const spread = 60 + i * 9;
+        const fade = 0.16 * (1 - i / 22) * (0.7 + 0.3 * Math.sin(t * 1.3 + i));
+        ctx.fillStyle = `rgba(${pool.col},${fade})`;
+        const dw = spread * (0.4 + 0.35 * Math.abs(Math.sin(i * 2.1 + t * 1.1)));
+        ctx.fillRect(pool.x - dw / 2 + Math.sin(t * 1.6 + i * 1.4) * 12, gy, dw, 3.5);
+      }
+    }
+  }
+  // sun/moon reflection path: broken dashes widening toward the viewer,
+  // tracking the sun's arc by day and the moon's column at night
+  const sun = sunPosition(state.minute);
+  const pathX = phase === 'night' ? 880 : sun.x;
+  const lowSun = sun.elevation < 0.35 && phase !== 'night';
+  const pathAlpha = phase === 'night' ? 0.4 : lowSun ? 0.55 : 0.16;
   if (weather !== 'storm') {
     for (let i = 0; i < 34; i++) {
       const gy = 342 + i * 13;
-      const spread = phase === 'dusk' ? 20 + i * 4.6 : 26 + i * 2;
+      const spread = lowSun || phase === 'night' ? 20 + i * 4.6 : 26 + i * 2;
       const fade = pathAlpha * (1 - i / 46);
-      ctx.fillStyle = `rgba(255,${phase === 'dusk' ? 195 : 246},${phase === 'dusk' ? 115 : 190},${fade})`;
+      ctx.fillStyle = phase === 'night'
+        ? `rgba(220,238,255,${fade})`
+        : `rgba(255,${lowSun ? 195 : 246},${lowSun ? 115 : 190},${fade})`;
       const dashes = 2 + (i % 2);
       for (let d = 0; d < dashes; d++) {
         const dw = (spread / dashes) * (0.55 + 0.4 * Math.abs(Math.sin(i * 2.3 + d * 1.9 + t * 1.4)));
         const dx = pathX - spread / 2 + (spread / dashes) * d + Math.sin(t * 2 + i * 1.3 + d * 2.1) * 7;
-        ctx.fillRect(dx, gy, dw, phase === 'dusk' ? 4 : 3);
+        ctx.fillRect(dx, gy, dw, lowSun || phase === 'night' ? 4 : 3);
       }
+    }
+  }
+  // drifting ice floes at the fjord
+  if (spot.scenery.ice) {
+    for (let i = 0; i < 9; i++) {
+      const fx = ((i * 211 + t * (5 + i % 3)) % (W + 160)) - 80;
+      const fy = 368 + ((i * 83) % 330);
+      const fw = 34 + (i % 4) * 16;
+      ctx.fillStyle = 'rgba(226,242,250,0.92)';
+      ctx.beginPath();
+      ctx.moveTo(fx - fw, fy);
+      ctx.lineTo(fx - fw * 0.4, fy - 7);
+      ctx.lineTo(fx + fw * 0.3, fy - 9);
+      ctx.lineTo(fx + fw, fy - 2);
+      ctx.lineTo(fx + fw * 0.6, fy + 5);
+      ctx.lineTo(fx - fw * 0.5, fy + 5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = 'rgba(140,190,220,0.5)';
+      ctx.fillRect(fx - fw * 0.5, fy + 2, fw, 2.5);
     }
   }
   // storm whitecaps
@@ -524,12 +665,22 @@ function drawLeapingFish(ctx, view) {
   }
   ctx.globalAlpha = 1;
   ctx.fillStyle = 'rgba(240,250,255,0.9)';
-  for (let i = 0; i < 26; i++) {
-    const a = -Math.PI * (0.15 + (i % 9) * 0.09);
-    const dist = size * (0.3 + ((i * 37) % 40) / 100);
+  const drops = size > 200 ? 52 : 26;
+  for (let i = 0; i < drops; i++) {
+    const a = -Math.PI * (0.12 + (i % 11) * 0.08);
+    const dist = size * (0.3 + ((i * 37) % 48) / 100);
     const dx = x + Math.cos(a) * dist * (leap.flip ? -1 : 1);
-    const dy = y + size * 0.3 + Math.sin(a) * dist * 0.7 - ((i * 53) % 26);
-    ctx.beginPath(); ctx.arc(dx, dy, 1.8 + (i % 3), 0, Math.PI * 2); ctx.fill();
+    const dy = y + size * 0.3 + Math.sin(a) * dist * 0.7 - ((i * 53) % 34);
+    ctx.beginPath(); ctx.arc(dx, dy, 1.8 + (i % 4), 0, Math.PI * 2); ctx.fill();
+  }
+  // white water column under a giant breach
+  if (size > 200) {
+    ctx.fillStyle = 'rgba(235,248,255,0.35)';
+    ctx.beginPath();
+    ctx.moveTo(x - size * 0.16, y + size * 0.36);
+    ctx.quadraticCurveTo(x, y - size * 0.1, x + size * 0.16, y + size * 0.36);
+    ctx.closePath();
+    ctx.fill();
   }
   // arced body, nose up
   ctx.save();
@@ -578,13 +729,17 @@ function drawAnglerAndLine(ctx, view) {
   ctx.moveTo(ax + 34, ay - 46);
   ctx.quadraticCurveTo(ax + 84, ay - 104, rodTip.x, rodTip.y);
   ctx.stroke();
-  // line
-  const target = bobber ?? { x: rodTip.x + 14, y: rodTip.y + 30 };
-  ctx.strokeStyle = 'rgba(240,248,250,0.85)';
-  ctx.lineWidth = 1.6;
+  // line — when a boss breaches, the line runs taut to the leaping fish's
+  // mouth so the cover reads as one connected fight, not a fish pasted on
+  const leap = view.leap;
+  const target = leap
+    ? { x: leap.x + (leap.flip ? -leap.size * 0.42 : leap.size * 0.42), y: leap.y - leap.size * 0.18 }
+    : bobber ?? { x: rodTip.x + 14, y: rodTip.y + 30 };
+  ctx.strokeStyle = leap ? 'rgba(255,255,255,0.95)' : 'rgba(240,248,250,0.85)';
+  ctx.lineWidth = leap ? 2.2 : 1.6;
   ctx.beginPath();
   ctx.moveTo(rodTip.x, rodTip.y);
-  const sag = fight ? 6 : 26;
+  const sag = leap ? 2 : fight ? 6 : 26;
   ctx.quadraticCurveTo((rodTip.x + target.x) / 2, Math.max(rodTip.y, target.y) + sag, target.x, target.y);
   ctx.stroke();
   if (bobber) {
@@ -657,36 +812,80 @@ function drawHud(ctx, view) {
   rr(ctx, 920, 42, 300, 12, 6); ctx.fill();
   ctx.fillStyle = ratio >= 1 ? '#7be495' : '#ffd166';
   rr(ctx, 920, 42, 300 * ratio, 12, 6); ctx.fill();
-  text(ctx, spot.name, 28, 92, { size: 17, weight: '800', color: '#ffffff' });
+  text(ctx, spot.name, 28, 92, { size: 19, weight: '800', color: '#ffffff' });
   text(ctx, spot.blurb, 28, 114, { size: 13, color: 'rgba(240,248,250,0.85)', weight: '500' });
-  // event chips: tournament rank, legendary shadow, weather front
-  const standing = tournamentStanding(state);
-  panel(ctx, 12, 128, 300, 34, 'rgba(10,24,32,0.78)');
-  text(ctx, `🏆 Weigh-In #${standing.rank} · ${(state.tourneyKg ?? 0).toFixed(1)}kg · prize $${standing.prize}`, 24, 145, { size: 13, color: '#ffe9a8' });
+  // COMBO pill: the hot-streak multiplier, big enough to read at a glance.
+  // Tier colour heats up with the streak; the next tier target rides along.
+  const streak = state.streak ?? 0;
+  const tier = comboTier(streak);
+  const tierCols = ['rgba(10,24,32,0.8)', 'rgba(90,60,10,0.9)', 'rgba(130,60,10,0.92)', 'rgba(150,30,20,0.94)', 'rgba(170,20,60,0.95)'];
+  panel(ctx, 12, 126, 330, 52, tierCols[tier]);
+  text(ctx, `🔥 COMBO ${comboLabel(streak)}`, 26, 145, { size: 24, weight: '900', color: tier > 0 ? '#ffd166' : '#bfe3ea' });
+  const nextAt = nextComboAt(streak);
+  text(ctx, `STREAK ${streak}${nextAt ? ` · next tier at ${nextAt}` : ' · MAX TIER'}`, 26, 167, { size: 12.5, color: '#ffe9a8', weight: '700' });
+  // streak pips
+  for (let i = 0; i < 12; i++) {
+    ctx.fillStyle = i < streak ? '#ff9f43' : 'rgba(255,255,255,0.22)';
+    ctx.beginPath(); ctx.arc(216 + i * 10, 167, 3.4, 0, Math.PI * 2); ctx.fill();
+  }
+  // event chips: rush countdown, legendary shadow, weather front
+  const rush = activeRush(state);
+  let chipY = 186;
+  if (rush) {
+    panel(ctx, 12, chipY, 380, 36, 'rgba(20,90,50,0.92)');
+    text(ctx, `⚡ FEEDING RUSH — ${rushMinutesLeft(state)} min left · bites ×2 speed`, 24, chipY + 18, { size: 13.5, weight: '800', color: '#a8ffc8' });
+    chipY += 44;
+  } else if (state.rush) {
+    panel(ctx, 12, chipY, 380, 32, 'rgba(10,24,32,0.7)');
+    text(ctx, `⚡ Feeding Rush ${clockLabel(state.rush.startMinute)}–${clockLabel(state.rush.endMinute)}`, 24, chipY + 16, { size: 12.5, color: '#bfe3ea' });
+    chipY += 40;
+  }
   const boss = bossActive(state);
   const front = activeFront(state);
   if (boss) {
-    panel(ctx, 12, 168, 380, 34, 'rgba(80,26,40,0.85)');
-    text(ctx, `👁 LEGENDARY SHADOW: ${SPECIES_BY_ID[boss.speciesId].name}!`, 24, 185, { size: 13, weight: '800', color: '#ffd166' });
+    panel(ctx, 12, chipY, 400, 36, 'rgba(80,26,40,0.9)');
+    text(ctx, `👁 LEGENDARY SHADOW: ${SPECIES_BY_ID[boss.speciesId].name}!`, 24, chipY + 18, { size: 14, weight: '800', color: '#ffd166' });
+    chipY += 44;
   } else if (state.boss) {
-    panel(ctx, 12, 168, 380, 34, 'rgba(10,24,32,0.7)');
-    text(ctx, `👁 Shadow window ${clockLabel(state.boss.startMinute)}–${clockLabel(state.boss.endMinute)} · ${SPECIES_BY_ID[state.boss.speciesId].name}`, 24, 185, { size: 12, color: '#bfe3ea' });
+    panel(ctx, 12, chipY, 400, 32, 'rgba(10,24,32,0.7)');
+    text(ctx, `👁 Shadow ${clockLabel(state.boss.startMinute)}–${clockLabel(state.boss.endMinute)} · ${SPECIES_BY_ID[state.boss.speciesId].name}`, 24, chipY + 16, { size: 12.5, color: '#bfe3ea' });
+    chipY += 40;
   }
   if (front) {
-    panel(ctx, 12, 208, 300, 30, 'rgba(10,24,32,0.7)');
-    text(ctx, front.kind === 'storm' ? '⛈ Storm front passing — bites surge' : front.kind === 'fog' ? '🌫 Fog bank — slow, spooky bites' : '🌅 Golden calm — everything feeds', 24, 223, { size: 12, color: '#ffe9a8' });
+    panel(ctx, 12, chipY, 360, 32, 'rgba(10,24,32,0.7)');
+    text(ctx, front.kind === 'storm' ? '⛈ Storm front — bites surge' : front.kind === 'fog' ? '🌫 Fog bank — slow, spooky bites' : '🌅 Golden calm — everything feeds', 24, chipY + 16, { size: 12.5, color: '#ffe9a8' });
   }
+}
+
+// Compact live Weigh-In leaderboard pinned to the right edge during play:
+// your rank and kg in big type, the nearest rivals above and below you.
+function drawMiniLeaderboard(ctx, view) {
+  const { state } = view;
+  const standing = tournamentStanding(state);
+  panel(ctx, 972, 84, 296, 208, 'rgba(10,24,32,0.88)');
+  text(ctx, `🏆 WEIGH-IN · $${standing.prize}`, 988, 106, { size: 15, weight: '900', color: '#ffd166' });
+  standing.rows.forEach((r, i) => {
+    const y = 132 + i * 24;
+    if (r.you) {
+      ctx.fillStyle = 'rgba(255,209,102,0.22)';
+      rr(ctx, 982, y - 11, 276, 22, 7); ctx.fill();
+    }
+    const shortName = r.name.split(' ').length > 2 ? r.name.split(' ')[0] : r.name;
+    text(ctx, `${i + 1}. ${r.you ? 'YOU' : shortName}`, 988, y, { size: r.you ? 16 : 13, weight: r.you ? '900' : '600', color: r.you ? '#ffd166' : '#e8f2f4' });
+    text(ctx, `${r.kg.toFixed(1)} kg`, 1252, y, { size: r.you ? 16 : 13, weight: r.you ? '900' : '600', align: 'right', color: r.you ? '#ffd166' : '#bfe3ea' });
+  });
+  text(ctx, `Your rank #${standing.rank} of 6 · settles at day end`, 988, 274, { size: 11.5, color: 'rgba(240,248,250,0.75)' });
 }
 
 function drawOrders(ctx, view) {
   const { state } = view;
-  panel(ctx, 990, 84, 278, 148);
-  text(ctx, '📋 Daily Orders', 1006, 106, { size: 16, weight: '800', color: '#ffe9a8' });
+  panel(ctx, 972, 304, 296, 122);
+  text(ctx, '📋 Daily Orders', 988, 324, { size: 15, weight: '800', color: '#ffe9a8' });
   state.quests.forEach((q, i) => {
     const sp = SPECIES_BY_ID[q.speciesId];
-    const y = 134 + i * 34;
+    const y = 348 + i * 26;
     const done = q.done >= q.count;
-    text(ctx, `${done ? '✅' : '•'} ${sp.name} ×${q.count}`, 1006, y, { size: 14, color: done ? '#7be495' : '#f4f8f6' });
+    text(ctx, `${done ? '✅' : '•'} ${sp.name} ×${q.count}`, 988, y, { size: 13.5, color: done ? '#7be495' : '#f4f8f6' });
     text(ctx, q.claimed ? 'claimed' : `${q.done}/${q.count}`, 1252, y, { size: 13, align: 'right', color: '#bfe3ea' });
   });
 }
@@ -694,36 +893,45 @@ function drawOrders(ctx, view) {
 function drawFightPanel(ctx, view) {
   const { fight } = view;
   if (!fight) return;
-  panel(ctx, 330, fight.boss ? 618 : 648, 620, fight.boss ? 162 : 132, fight.boss ? 'rgba(60,16,34,0.92)' : undefined);
+  panel(ctx, 310, fight.boss ? 612 : 648, 660, fight.boss ? 172 : 132, fight.boss ? 'rgba(60,16,34,0.94)' : undefined);
   const sp = fight.species;
-  const titleY = fight.boss ? 640 : 672;
-  text(ctx, `${fight.boss ? '👁 BOSS · ' : ''}${sp.name} · ${fight.fish.weightKg.toFixed(2)} kg${fight.fish.shiny ? ' ✨ SHINY' : ''}`, 350, titleY, { size: 17, weight: '800', color: '#ffe9a8' });
-  text(ctx, fight.surging ? '⚠ SURGING — ease off!' : 'Hold SPACE / mouse to reel', 930, titleY, { size: 14, align: 'right', color: fight.surging ? '#ff9f68' : '#bfe3ea' });
+  const titleY = fight.boss ? 638 : 672;
+  text(ctx, `${fight.boss ? '👁 BOSS · ' : ''}${sp.name} · ${fight.fish.weightKg.toFixed(2)} kg${fight.fish.shiny ? ' ✨ SHINY' : ''}`, 332, titleY, { size: 20, weight: '900', color: '#ffe9a8' });
+  text(ctx, fight.surging ? '⚠ SURGING — ease off!' : 'Hold SPACE / mouse to reel', 950, titleY, { size: 14, align: 'right', color: fight.surging ? '#ff9f68' : '#bfe3ea' });
   if (fight.boss) {
     // phase pips + boss stamina (HP) bar
     for (let i = 0; i < 3; i++) {
       ctx.fillStyle = i < fight.phase ? '#ff5d73' : '#4a2c3a';
-      ctx.beginPath(); ctx.arc(356 + i * 22, 664, 7, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(340 + i * 24, 664, 8, 0, Math.PI * 2); ctx.fill();
     }
-    text(ctx, `Phase ${fight.phase}/3 — ${BOSS_PHASES[fight.phase - 1].name}`, 432, 664, { size: 13, weight: '800', color: '#ffb3c0' });
-    ctx.fillStyle = '#3a1626'; rr(ctx, 620, 657, 310, 13, 6); ctx.fill();
-    ctx.fillStyle = '#ff5d73'; rr(ctx, 620, 657, 310 * Math.max(0, fight.stamina / fight.maxStamina), 13, 6); ctx.fill();
-    text(ctx, 'BOSS HP', 930, 682, { size: 11, align: 'right', color: '#ffb3c0' });
+    const enraged = bossEnraged(fight);
+    text(ctx, `PHASE ${fight.phase}/3 — ${BOSS_PHASES[fight.phase - 1].name.toUpperCase()}`, 420, 664, { size: 15, weight: '900', color: '#ffb3c0' });
+    if (enraged) {
+      rr(ctx, 648, 652, 108, 24, 12);
+      ctx.fillStyle = '#c0392b';
+      ctx.fill();
+      text(ctx, '🔥 ENRAGED', 702, 664, { size: 12.5, weight: '900', align: 'center', color: '#ffe9a8' });
+    }
+    const hpX = enraged ? 768 : 650;
+    const hpW = enraged ? 182 : 300;
+    ctx.fillStyle = '#3a1626'; rr(ctx, hpX, 656, hpW, 15, 7); ctx.fill();
+    ctx.fillStyle = '#ff5d73'; rr(ctx, hpX, 656, hpW * Math.max(0, fight.stamina / fight.maxStamina), 15, 7); ctx.fill();
+    text(ctx, 'BOSS HP', 950, 684, { size: 11, align: 'right', color: '#ffb3c0' });
   }
   // tension bar with zones
-  const bx = 350, bw = 580, by = 694;
+  const bx = 332, bw = 618, by = 694;
   ctx.fillStyle = '#3d7a52'; rr(ctx, bx, by, bw * 0.45, 16, 8); ctx.fill();
   ctx.fillStyle = '#c9a13b'; rr(ctx, bx + bw * 0.45, by, bw * 0.3, 16, 0); ctx.fill();
   ctx.fillStyle = '#c0392b'; rr(ctx, bx + bw * 0.75, by, bw * 0.25, 16, 8); ctx.fill();
   const tx = bx + Math.min(1.15, fight.tension) / 1.15 * bw;
   ctx.fillStyle = '#ffffff';
   ctx.beginPath(); ctx.moveTo(tx, by - 6); ctx.lineTo(tx - 6, by - 16); ctx.lineTo(tx + 6, by - 16); ctx.closePath(); ctx.fill();
-  text(ctx, 'TENSION', bx, by + 30, { size: 12, color: '#bfe3ea' });
+  text(ctx, 'TENSION', bx, by + 30, { size: 13, weight: '800', color: '#bfe3ea' });
   // stamina + distance
-  text(ctx, 'STAMINA', bx + 200, by + 30, { size: 12, color: '#bfe3ea' });
-  ctx.fillStyle = '#274b5c'; rr(ctx, bx + 268, by + 24, 150, 10, 5); ctx.fill();
-  ctx.fillStyle = '#7be495'; rr(ctx, bx + 268, by + 24, 150 * Math.max(0, fight.stamina / fight.maxStamina), 10, 5); ctx.fill();
-  text(ctx, `DIST ${Math.max(0, fight.distance).toFixed(1)}m`, bx + 440, by + 30, { size: 13, color: '#ffe9a8' });
+  text(ctx, 'STAMINA', bx + 210, by + 30, { size: 13, weight: '800', color: '#bfe3ea' });
+  ctx.fillStyle = '#274b5c'; rr(ctx, bx + 282, by + 24, 150, 10, 5); ctx.fill();
+  ctx.fillStyle = '#7be495'; rr(ctx, bx + 282, by + 24, 150 * Math.max(0, fight.stamina / fight.maxStamina), 10, 5); ctx.fill();
+  text(ctx, `DIST ${Math.max(0, fight.distance).toFixed(1)}m`, bx + 500, by + 30, { size: 16, weight: '900', color: '#ffe9a8' });
   text(ctx, 'Slack line loses the fish · red zone snaps it', bx, by + 58, { size: 12, color: 'rgba(240,248,250,0.75)', weight: '500' });
 }
 
@@ -737,12 +945,14 @@ function drawCatchCard(ctx, view) {
   drawFish(ctx, sp, 900, 340, 160, { shiny: fish.shiny });
   text(ctx, sp.name, 726, 418, { size: 22, weight: '800' });
   text(ctx, `${RARITY_NAMES[sp.rarity - 1]} · ${fish.weightKg.toFixed(2)} kg · ${fish.lengthCm.toFixed(0)} cm`, 726, 446, { size: 15, color: '#bfe3ea' });
-  text(ctx, `Worth $${fishPrice(fish)}${fish.shiny ? ' · ✨ SHINY ×4' : ''}${fish.trophy ? ' · 🏆 TROPHY +25%' : ''}`, 726, 472, { size: 16, color: '#7be495', weight: '700' });
-  if (fish.boss) text(ctx, '🏆 Boss trophy added to your Aquarium (A)', 726, 498, { size: 15, color: '#ffb3c0', weight: '800' });
+  text(ctx, `Worth $${fishPrice(fish)}${fish.shiny ? ' · ✨ SHINY ×4' : ''}${fish.trophy ? ' · 🏆 TROPHY +25%' : ''}`, 726, 472, { size: 17, color: '#7be495', weight: '800' });
+  const bonus = comboBonus(fish);
+  if (bonus > 0) text(ctx, `🔥 COMBO ${comboLabel(fish.streak ?? 0)} · +$${bonus} streak bonus · streak ${fish.streak}`, 726, 498, { size: 15, color: '#ff9f43', weight: '800' });
+  else if (fish.boss) text(ctx, '🏆 Boss trophy added to your Aquarium (A)', 726, 498, { size: 15, color: '#ffb3c0', weight: '800' });
   else if (isRecord) text(ctx, '🏆 NEW PERSONAL RECORD!', 726, 498, { size: 16, color: '#ffd166', weight: '800' });
   if (fish.boss) text(ctx, BOSS_LORE[fish.speciesId] ?? '', 726, 524, { size: 12, color: 'rgba(240,248,250,0.85)', weight: '500' });
   // logbook strip
-  text(ctx, `Logbook: ${Object.keys(view.state.logbook).length}/36 species · Boss wins: ${view.state.bossWins ?? 0}`, 726, 548, { size: 13, color: 'rgba(240,248,250,0.8)' });
+  text(ctx, `Logbook: ${Object.keys(view.state.logbook).length}/42 species · Boss wins: ${view.state.bossWins ?? 0} · Best streak: ${view.state.bestStreak ?? 0}`, 726, 548, { size: 13, color: 'rgba(240,248,250,0.8)' });
 }
 
 function drawShop(ctx, view) {
@@ -762,24 +972,53 @@ function drawShop(ctx, view) {
     }
     text(ctx, next ? `→ ${next.name} · $${next.cost}  [${i + 1}]` : 'MAX', 1058, y, { size: 15, align: 'right', color: next ? '#bfe3ea' : '#7be495' });
   });
-  text(ctx, 'Spots: [Q] Willow Pond · [W] Heron River $120 · [E] Mirror Lake $350 · [R] Salt Pier $800', 222, 566, { size: 14, color: '#bfe3ea' });
+  // spot cards: five waters with mini scenery swatches, price or ACTIVE tag
+  const spotKeys = { pond: 'Q', river: 'W', lake: 'E', pier: 'R', fjord: 'F' };
+  SPOTS.forEach((sp, i) => {
+    const cx = 222 + i * 172;
+    const cy = 552;
+    const owned = state.unlockedSpots.includes(sp.id);
+    const active = state.spotId === sp.id;
+    rr(ctx, cx, cy, 160, 78, 10);
+    ctx.fillStyle = active ? 'rgba(255,209,102,0.2)' : 'rgba(255,255,255,0.06)';
+    ctx.fill();
+    ctx.strokeStyle = active ? '#ffd166' : 'rgba(255,255,255,0.2)';
+    ctx.lineWidth = active ? 2 : 1.2;
+    ctx.stroke();
+    const sw = ctx.createLinearGradient(0, cy + 8, 0, cy + 40);
+    sw.addColorStop(0, sp.palette.skyTop);
+    sw.addColorStop(1, sp.palette.waterDeep);
+    ctx.fillStyle = sw;
+    rr(ctx, cx + 8, cy + 8, 144, 30, 6); ctx.fill();
+    if (sp.scenery.aurora) {
+      ctx.strokeStyle = 'rgba(110,242,192,0.9)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(cx + 12, cy + 20);
+      ctx.quadraticCurveTo(cx + 80, cy + 8, cx + 148, cy + 22);
+      ctx.stroke();
+    }
+    text(ctx, `[${spotKeys[sp.id]}] ${sp.name}`, cx + 8, cy + 52, { size: 12.5, weight: '800', color: active ? '#ffd166' : '#f4f8f6' });
+    text(ctx, active ? '● FISHING HERE' : owned ? 'unlocked' : `unlock $${sp.unlock}`, cx + 8, cy + 69, { size: 11.5, color: active ? '#7be495' : '#bfe3ea' });
+  });
   const s = view.summary;
   if (s) {
-    text(ctx, `Day ${s.day} summary: earned $${s.earned} / goal $${s.goal} ${s.goalMet ? '✅ GOAL MET' : ''} · ${s.speciesKnown}/36 species known`, 222, 600, { size: 15, color: '#ffe9a8' });
+    text(ctx, `Day ${s.day} summary: earned $${s.earned} / goal $${s.goal} ${s.goalMet ? '✅ GOAL MET' : ''} · ${s.speciesKnown}/42 species known`, 222, 650, { size: 14.5, color: '#ffe9a8' });
+  } else {
+    text(ctx, 'Press B or Esc to return to the water', 222, 650, { size: 13, color: 'rgba(240,248,250,0.7)' });
   }
-  text(ctx, 'Press B or Esc to return to the water', 222, 640, { size: 13, color: 'rgba(240,248,250,0.7)' });
 }
 
 function drawLogbook(ctx, view) {
   const { state } = view;
   panel(ctx, 90, 100, 1100, 600, 'rgba(10,24,32,0.93)');
-  text(ctx, `📖 Logbook — ${Object.keys(state.logbook).length}/36 species`, 122, 136, { size: 24, weight: '900', color: '#ffd166' });
+  text(ctx, `📖 Logbook — ${Object.keys(state.logbook).length}/42 species`, 122, 136, { size: 24, weight: '900', color: '#ffd166' });
   const all = Object.values(SPECIES_BY_ID);
   all.forEach((sp, i) => {
-    const col = i % 6;
-    const row = Math.floor(i / 6);
-    const x = 122 + col * 178;
-    const y = 168 + row * 78;
+    const col = i % 7;
+    const row = Math.floor(i / 7);
+    const x = 122 + col * 152;
+    const y = 162 + row * 80;
     const entry = state.logbook[sp.id];
     if (entry) {
       drawFish(ctx, sp, x + 40, y + 18, 46, { shiny: entry.shiny > 0 });
@@ -859,20 +1098,78 @@ function drawAquarium(ctx, view) {
     text(ctx, `best ${item.entry.bestKg.toFixed(2)} kg`, fx, fy + 58, { size: 11, align: 'center', color: '#bfe3ea' });
   });
   drawTournamentPanel(ctx, view, 830, 176, 348);
-  text(ctx, `Logbook ${Object.keys(state.logbook).length}/36 · Boss wins ${state.bossWins ?? 0} · Tourney wins ${state.tourneyWins ?? 0}`, 102, 610, { size: 14, color: '#ffe9a8' });
+  text(ctx, `Logbook ${Object.keys(state.logbook).length}/42 · Boss wins ${state.bossWins ?? 0} · Tourney wins ${state.tourneyWins ?? 0} · Best streak ${state.bestStreak ?? 0}`, 102, 610, { size: 14, color: '#ffe9a8' });
   text(ctx, 'Press A or Esc to return to the water', 102, 644, { size: 13, color: 'rgba(240,248,250,0.7)' });
+}
+
+// Trophy Wall (key T): career plaques — gold frames for legendary boss
+// trophies, personal-best weights, career numbers, the live Weigh-In board
+// and the nearest rival's speech bubble. This is the "what was it all worth"
+// screen: every system in the game leaves a mark here.
+function drawTrophyWall(ctx, view) {
+  const { state } = view;
+  const wall = trophyWall(state);
+  panel(ctx, 70, 92, 1140, 616, 'rgba(24,16,8,0.96)');
+  text(ctx, '🏆 TROPHY WALL', 102, 128, { size: 26, weight: '900', color: '#ffd166' });
+  text(ctx, `${wall.speciesKnown}/${wall.speciesTotal} species · ${wall.bossWins} boss wins · ${wall.tourneyWins} Weigh-In titles · best streak ${wall.bestStreak} · $${wall.totalEarned} career earnings`, 102, 156, { size: 13.5, color: '#ffe9a8' });
+  // plaque grid: heaviest first, legendaries in gold
+  const plaques = wall.plaques.slice(0, 12);
+  plaques.forEach((p, i) => {
+    const col = i % 4;
+    const row = Math.floor(i / 4);
+    const x = 102 + col * 176;
+    const y = 180 + row * 128;
+    const legendary = p.species.rarity === 5;
+    rr(ctx, x, y, 164, 116, 10);
+    ctx.fillStyle = legendary ? 'rgba(120,84,10,0.55)' : 'rgba(255,255,255,0.07)';
+    ctx.fill();
+    ctx.strokeStyle = legendary ? '#ffd166' : 'rgba(255,255,255,0.25)';
+    ctx.lineWidth = legendary ? 2.4 : 1.2;
+    ctx.stroke();
+    drawFish(ctx, p.species, x + 82, y + 40, legendary ? 74 : 56, { shiny: p.entry.shiny > 0 });
+    text(ctx, p.species.name, x + 82, y + 80, { size: 11.5, weight: '800', align: 'center', color: legendary ? '#ffd166' : '#f4f8f6' });
+    text(ctx, `${p.entry.bestKg.toFixed(2)} kg · ×${p.entry.count}${p.entry.shiny ? ` · ✨${p.entry.shiny}` : ''}`, x + 82, y + 98, { size: 11, align: 'center', color: '#bfe3ea' });
+  });
+  if (!plaques.length) text(ctx, 'No trophies yet — land your first fish!', 450, 330, { size: 17, align: 'center', color: '#ffe9a8' });
+  if (wall.heaviest) {
+    text(ctx, `👑 Heaviest ever: ${wall.heaviest.species.name} — ${wall.heaviest.entry.bestKg.toFixed(2)} kg`, 102, 592, { size: 15, weight: '800', color: '#ffd166' });
+  }
+  text(ctx, 'Press T or Esc to return to the water', 102, 644, { size: 13, color: 'rgba(240,248,250,0.7)' });
+  // right column: leaderboard + rival speech bubble
+  drawTournamentPanel(ctx, view, 830, 180, 348);
+  const taunt = rivalTaunt(state);
+  if (taunt) {
+    panel(ctx, 830, 448, 348, 150, 'rgba(250,246,235,0.97)');
+    text(ctx, `💬 ${taunt.name}`, 848, 474, { size: 15, weight: '900', color: '#274b5c' });
+    text(ctx, taunt.mood === 'close' ? 'neck-and-neck with you' : taunt.gapKg > 0 ? `${taunt.gapKg.toFixed(1)} kg ahead of you` : `${Math.abs(taunt.gapKg).toFixed(1)} kg behind you`, 848, 496, { size: 12, color: '#5a6a72' });
+    // wrap the line at ~34 chars
+    const words = taunt.line.split(' ');
+    let line1 = '';
+    let line2 = '';
+    for (const w of words) {
+      if ((line1 + ' ' + w).trim().length <= 34) line1 = (line1 + ' ' + w).trim();
+      else line2 = (line2 + ' ' + w).trim();
+    }
+    text(ctx, line1, 848, 526, { size: 14.5, weight: '600', color: '#1c2c34' });
+    if (line2) text(ctx, line2, 848, 550, { size: 14.5, weight: '600', color: '#1c2c34' });
+    // bubble tail
+    ctx.fillStyle = 'rgba(250,246,235,0.97)';
+    ctx.beginPath();
+    ctx.moveTo(880, 598); ctx.lineTo(896, 598); ctx.lineTo(884, 616);
+    ctx.closePath(); ctx.fill();
+  }
 }
 
 function drawTitle(ctx, view) {
   panel(ctx, 250, 150, 780, 470, 'rgba(10,24,32,0.88)');
   text(ctx, '🎣 TIDE & TIMBER', 640, 212, { size: 46, weight: '900', color: '#ffd166', align: 'center' });
-  text(ctx, '36 species · 5 legends · 4 spots · 20 gear upgrades', 640, 254, { size: 17, color: '#bfe3ea', align: 'center' });
-  text(ctx, '👁 Hunt the daily Legendary Shadow — a 3-phase boss fight', 640, 296, { size: 15, align: 'center', color: '#ffb3c0' });
-  text(ctx, '🏆 Win the daily Weigh-In tournament vs 5 AI anglers', 640, 324, { size: 15, align: 'center', color: '#ffe9a8' });
-  text(ctx, '🐠 Keep boss trophies swimming in your Aquarium · ⛈ ride weather fronts', 640, 352, { size: 15, align: 'center', color: '#bfe3ea' });
+  text(ctx, '42 species · 6 legends · 5 spots · 20 gear upgrades', 640, 254, { size: 17, color: '#bfe3ea', align: 'center' });
+  text(ctx, '👁 Hunt the daily Legendary Shadow — a 3-phase boss fight', 640, 292, { size: 15, align: 'center', color: '#ffb3c0' });
+  text(ctx, '🔥 Build a hot streak: combo tiers pay up to ×3 · ⚡ race the Feeding Rush', 640, 320, { size: 15, align: 'center', color: '#ff9f43' });
+  text(ctx, '🏆 Win the daily Weigh-In vs 5 talking rivals · 🌌 unlock the Aurora Fjord', 640, 348, { size: 15, align: 'center', color: '#ffe9a8' });
   text(ctx, 'Hold SPACE to charge a cast · tap SPACE on the bite · reel with care', 640, 392, { size: 15, align: 'center' });
   text(ctx, '▶ Press ENTER or click to start the day', 640, 452, { size: 20, weight: '800', color: '#7be495', align: 'center' });
-  text(ctx, 'B shop · L logbook · A aquarium · H help · M mute', 640, 500, { size: 13, color: 'rgba(240,248,250,0.7)', align: 'center' });
+  text(ctx, 'B shop · L logbook · A aquarium · T trophy wall · H help · M mute', 640, 500, { size: 13, color: 'rgba(240,248,250,0.7)', align: 'center' });
   void view;
 }
 
@@ -888,13 +1185,16 @@ function drawHelp(ctx) {
     'out of the red zone and never let the line go slack.',
     '👁 A Legendary Shadow stalks one spot daily: hook it in its',
     'window for a 3-phase boss fight (Fury, then Last Stand).',
+    '🔥 Landed fish build a streak: combo tiers pay ×1.5/×2/×2.5/×3.',
+    'A snap or escape breaks the streak. Perfect hooks add +1.',
+    '⚡ The daily Feeding Rush: fast bites, big fish, double streak.',
     '🏆 Every fish adds kg to the daily Weigh-In vs 5 rivals.',
     '⛈ Weather fronts (storm/fog/golden) roll through and bend bites.',
     'Sell the creel at the shop (B), upgrade gear, unlock spots.',
-    'Keys: 1-5 buy gear · Q/W/E/R travel · L logbook · A aquarium',
+    'Keys: 1-5 buy gear · Q/W/E/R/F travel · L logbook · A aquarium · T trophies',
     'P pause · M mute · H this help · Esc close panels',
   ];
-  lines.forEach((line, i) => text(ctx, line, 640, 196 + i * 30, { size: 15, align: 'center', weight: '500' }));
+  lines.forEach((line, i) => text(ctx, line, 640, 192 + i * 28, { size: 14.5, align: 'center', weight: '500' }));
 }
 
 function drawSummary(ctx, view) {
@@ -903,9 +1203,27 @@ function drawSummary(ctx, view) {
   panel(ctx, 340, 220, 600, 320, 'rgba(10,24,32,0.92)');
   text(ctx, `🌇 Day ${s.day} complete`, 640, 268, { size: 28, weight: '900', color: '#ffd166', align: 'center' });
   text(ctx, `Earned $${s.earned} of $${s.goal} goal ${s.goalMet ? '✅' : ''}`, 640, 320, { size: 18, align: 'center' });
-  text(ctx, `Species known: ${s.speciesKnown}/36 · Money: $${s.money}`, 640, 356, { size: 16, align: 'center', color: '#bfe3ea' });
-  if (s.tourneyRank) text(ctx, `🏆 Weigh-In rank #${s.tourneyRank}${s.tourneyPrize ? ` · +$${s.tourneyPrize} prize!` : ''} · Boss wins: ${s.bossWins ?? 0}`, 640, 388, { size: 15, align: 'center', color: '#ffb3c0' });
+  text(ctx, `Species known: ${s.speciesKnown}/42 · Money: $${s.money}`, 640, 356, { size: 16, align: 'center', color: '#bfe3ea' });
+  if (s.tourneyRank) text(ctx, `🏆 Weigh-In rank #${s.tourneyRank}${s.tourneyPrize ? ` · +$${s.tourneyPrize} prize!` : ''} · Boss wins: ${s.bossWins ?? 0} · Best streak: ${s.bestStreak ?? 0}`, 640, 388, { size: 15, align: 'center', color: '#ffb3c0' });
   text(ctx, 'Press ENTER for the next day', 640, 430, { size: 18, weight: '800', color: '#7be495', align: 'center' });
+}
+
+// Feeding Rush sparkles: golden motes rising off the water while the rush
+// lasts, so the event is visible in the scene, not just in a HUD chip.
+function drawRushSparkles(ctx, view) {
+  if (!activeRush(view.state) || view.screen !== 'play') return;
+  const t = view.t;
+  ctx.fillStyle = 'rgba(255,224,130,0.9)';
+  for (let i = 0; i < 26; i++) {
+    const sx = 430 + ((i * 149 + Math.sin(t * 0.9 + i * 2.2) * 26) % 780);
+    const sy = 640 - ((t * 34 + i * 61) % 280);
+    const a = 0.35 + 0.6 * Math.abs(Math.sin(t * 2.2 + i * 1.7));
+    ctx.globalAlpha = a;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy - 5); ctx.lineTo(sx + 2, sy); ctx.lineTo(sx, sy + 5); ctx.lineTo(sx - 2, sy);
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
 }
 
 export function draw(ctx, view) {
@@ -916,10 +1234,11 @@ export function draw(ctx, view) {
   drawForeground(ctx, view);
   drawAnglerAndLine(ctx, view);
   drawLeapingFish(ctx, view);
+  drawRushSparkles(ctx, view);
   drawParticles(ctx, view);
-  const phase = phaseForMinute(view.state.minute);
-  if (PHASE_TINT[phase].dark > 0) {
-    ctx.fillStyle = `rgba(6,10,30,${PHASE_TINT[phase].dark})`;
+  const dark = skyAt(view.state.minute).dark;
+  if (dark > 0.02) {
+    ctx.fillStyle = `rgba(6,10,30,${dark * 0.55})`;
     ctx.fillRect(0, 0, W, H);
   }
   if (view.screen === 'title') {
@@ -927,7 +1246,10 @@ export function draw(ctx, view) {
     return;
   }
   drawHud(ctx, view);
-  if (view.screen === 'play' || view.screen === 'caught') drawOrders(ctx, view);
+  if (view.screen === 'play') {
+    drawMiniLeaderboard(ctx, view);
+    drawOrders(ctx, view);
+  }
   if (view.message) {
     panel(ctx, 390, 76, 500, 40);
     text(ctx, view.message, 640, 96, { size: 16, align: 'center', weight: '700' });
@@ -941,6 +1263,7 @@ export function draw(ctx, view) {
   if (view.screen === 'shop') drawShop(ctx, view);
   if (view.screen === 'logbook') drawLogbook(ctx, view);
   if (view.screen === 'aquarium') drawAquarium(ctx, view);
+  if (view.screen === 'trophy') drawTrophyWall(ctx, view);
   if (view.screen === 'help') drawHelp(ctx);
   if (view.screen === 'summary') drawSummary(ctx, view);
   if (view.screen === 'play' && !view.fight) {

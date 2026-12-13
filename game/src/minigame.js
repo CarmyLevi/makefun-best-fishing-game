@@ -12,10 +12,12 @@ export function castArc(power01, reach) {
   return { distance: Math.min(1, distance), flightS: 0.55 + power01 * 0.5 };
 }
 
-export function biteDelay(rng, species, stats, weather) {
+export function biteDelay(rng, species, stats, weather, rush = false) {
   const base = 2.2 * species.bite;
   const weatherMul = weather === 'rain' ? 0.85 : weather === 'golden' ? 0.8 : weather === 'storm' ? 0.75 : weather === 'fog' ? 1.15 : 1;
-  return Math.max(0.8, (base / stats.biteRate) * weatherMul * rng.range(0.6, 1.5));
+  // Feeding Rush: the whole water is feeding, bites land in about half the time.
+  const rushMul = rush ? 0.55 : 1;
+  return Math.max(0.5, (base / stats.biteRate) * weatherMul * rushMul * rng.range(0.6, 1.5));
 }
 
 // Boss fights: a legendary hooked inside its shadow window fights in 3 phases.
@@ -48,6 +50,14 @@ export function bossPhaseFor(fight) {
   return 1;
 }
 
+// Enrage: a boss kept in Last Stand for 40+ seconds stops holding back —
+// surges hit harder and resting recovers it even faster. Finish it or lose it.
+export const BOSS_ENRAGE_AFTER_S = 40;
+
+export function bossEnraged(fight) {
+  return fight.boss && fight.phase === 3 && (fight.phaseTime ?? 0) >= BOSS_ENRAGE_AFTER_S;
+}
+
 export function newFight(fish, stats) {
   const species = SPECIES_BY_ID[fish.speciesId];
   return {
@@ -68,6 +78,8 @@ export function newFight(fish, stats) {
     phase: 1,
     maxPhases: 1,
     phaseChanged: false,
+    phaseTime: 0,
+    enrageAnnounced: false,
   };
 }
 
@@ -89,16 +101,23 @@ export function stepFight(fight, dt, reeling, stats, rng) {
 
   fight.phaseChanged = false;
   if (fight.boss) {
+    fight.phaseTime = (fight.phaseTime ?? 0) + dt;
     const nextPhase = bossPhaseFor(fight);
     if (nextPhase > fight.phase) {
       fight.phase = nextPhase;
       fight.phaseChanged = true;
+      fight.phaseTime = 0;
       fight.distance += BOSS_PHASES[nextPhase - 1].kickback;
       fight.surging = true;
       fight.surgeTimer = 1.1;
     }
   }
-  const surgeMul = fight.boss ? BOSS_PHASES[fight.phase - 1].surgeMul : 1;
+  const enraged = bossEnraged(fight);
+  if (enraged && !fight.enrageAnnounced) {
+    fight.enrageAnnounced = true;
+    fight.phaseChanged = true;
+  }
+  const surgeMul = fight.boss ? BOSS_PHASES[fight.phase - 1].surgeMul * (enraged ? 1.25 : 1) : 1;
 
   fight.surgeTimer -= dt;
   if (fight.surgeTimer <= 0) {
@@ -115,8 +134,9 @@ export function stepFight(fight, dt, reeling, stats, rng) {
   } else {
     fight.tension -= 0.85 * dt;
     fight.distance += pull * 2.4 * dt;
-    // Bosses recover faster in later phases: resting is never free.
-    fight.stamina += (fight.boss && fight.phase === 3 ? 2.4 : 1.1) * dt;
+    // Bosses recover faster in later phases: resting is never free. An
+    // enraged boss recovers fastest of all — keep the pressure on.
+    fight.stamina += (enraged ? 3.4 : fight.boss && fight.phase === 3 ? 2.4 : 1.1) * dt;
     const slackLimit = fight.boss && fight.phase === 3 ? 0.22 : 0.16;
     if (fight.tension < slackLimit) fight.slackTimer += dt;
     else fight.slackTimer = 0;
@@ -154,12 +174,14 @@ export function simulateBossFight(fish, stats, rng, policy) {
   applyHook(fight, 0.3);
   let guard = 0;
   let maxPhase = 1;
+  let enraged = false;
   while (fight.state === 'fighting' && guard < 60 * 240) {
     stepFight(fight, 1 / 60, policy(fight), stats, rng);
     maxPhase = Math.max(maxPhase, fight.phase);
+    if (bossEnraged(fight)) enraged = true;
     guard += 1;
   }
-  return { state: fight.state, maxPhase, elapsed: fight.elapsed };
+  return { state: fight.state, maxPhase, elapsed: fight.elapsed, enraged };
 }
 
 export const smartPolicy = (fight) => fight.tension < 0.72 && !fight.surging;

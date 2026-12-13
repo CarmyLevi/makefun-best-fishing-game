@@ -1,5 +1,7 @@
-// Four fishing spots, each with its own scenery palette, water depth profile and
+// Five fishing spots, each with its own scenery palette, water depth profile and
 // unlock price. The renderer reads these palettes; the economy reads the prices.
+// The Aurora Fjord is the endgame water: a glacier inlet under the northern
+// lights, with drifting ice floes and the Borealis Serpent cruising the dark.
 
 export const SPOTS = [
   {
@@ -54,6 +56,19 @@ export const SPOTS = [
     },
     scenery: { trees: 1, reeds: 2, dock: true, rocks: 5, boat: true },
   },
+  {
+    id: 'fjord',
+    name: 'Aurora Fjord',
+    unlock: 1500,
+    blurb: 'Glacier water under the northern lights. The Borealis Serpent hunts here.',
+    depthRange: [1.2, 5.0],
+    palette: {
+      skyTop: '#0a1e3e', skyBottom: '#1d4a5e', sun: '#eaf6ff',
+      far: '#9fc4d8', near: '#1c3a3a', waterTop: '#1e6a7a', waterDeep: '#081e33',
+      bank: '#cfe4ee', wood: '#5e4630', accent: '#6ef2c0',
+    },
+    scenery: { trees: 4, reeds: 0, dock: true, rocks: 3, boat: false, aurora: true, ice: true, glacier: true },
+  },
 ];
 
 export const SPOTS_BY_ID = Object.fromEntries(SPOTS.map((s) => [s.id, s]));
@@ -63,7 +78,7 @@ export function spotDepthAt(spot, castPower01) {
   return lo + (hi - lo) * Math.min(1, Math.max(0, castPower01));
 }
 
-// Spots in the order a player unlocks them; the shop lists travel keys Q/W/E/R.
+// Spots in the order a player unlocks them; the shop lists travel keys Q/W/E/R/F.
 export function spotsByUnlockOrder() {
   return SPOTS.slice().sort((a, b) => a.unlock - b.unlock);
 }

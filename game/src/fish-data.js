@@ -1,8 +1,9 @@
-// The 36 species of Tide & Timber. Each fish carries its own body plan (drawn
+// The 42 species of Tide & Timber. Each fish carries its own body plan (drawn
 // procedurally by the renderer), its water habits (depth band, bite speed), its
 // fight profile (strength, stamina) and its market value. Rarity runs 1 (common)
-// to 5 (legendary); five species are legendary, and every legendary can appear
-// as a multi-phase "legendary shadow" boss during its daily shadow window.
+// to 5 (legendary); six species are legendary, and every legendary can appear
+// as a multi-phase "legendary shadow" boss during its daily shadow window. The
+// Aurora Fjord adds six cold-water species that feed under the northern lights.
 
 export const RARITY_NAMES = ['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary'];
 
@@ -46,6 +47,12 @@ export const SPECIES = [
   { id: 'arowana', name: 'Jade Arowana', rarity: 4, spots: ['pond', 'lake'], depth: [0.7, 1.9], bite: 2.5, fight: 0.66, stamina: 48, weightKg: [0.6, 3.6], lengthCm: [35, 80], price: 310, body: { len: 1.35, hue: 140, belly: '#eaf6e2', pattern: 'scales' }, tod: { dawn: 1.5, day: 0.9, dusk: 1.6, night: 0.5, rain: 0.8 } },
   { id: 'stormking', name: 'Storm King Sturgeon', rarity: 5, spots: ['lake', 'river'], depth: [2.0, 4.4], bite: 3.5, fight: 0.95, stamina: 130, weightKg: [6.0, 24.0], lengthCm: [90, 190], price: 720, body: { len: 1.5, hue: 230, belly: '#e8eef8', pattern: 'scales' }, tod: { dawn: 1.3, day: 0.6, dusk: 1.5, night: 1.3, rain: 2.0 } },
   { id: 'leviathan', name: 'Lantern Leviathan', rarity: 5, spots: ['pier', 'lake'], depth: [2.2, 4.6], bite: 3.6, fight: 0.99, stamina: 145, weightKg: [7.0, 28.0], lengthCm: [100, 210], price: 800, body: { len: 1.55, hue: 285, belly: '#f0e6f8', pattern: 'spots' }, tod: { dawn: 0.8, day: 0.3, dusk: 1.7, night: 2.1, rain: 1.2 } },
+  { id: 'smelt', name: 'Iceglass Smelt', rarity: 1, spots: ['fjord'], depth: [0.3, 1.2], bite: 0.75, fight: 0.12, stamina: 8, weightKg: [0.03, 0.22], lengthCm: [6, 16], price: 24, body: { len: 0.62, hue: 185, belly: '#eef8fc', pattern: 'plain' }, tod: { dawn: 1.1, day: 0.8, dusk: 1.3, night: 1.6, rain: 1 } },
+  { id: 'char', name: 'Aurora Char', rarity: 2, spots: ['fjord', 'river'], depth: [0.6, 1.8], bite: 1.15, fight: 0.52, stamina: 26, weightKg: [0.25, 1.6], lengthCm: [20, 44], price: 68, body: { len: 1.02, hue: 160, belly: '#f6d8c8', pattern: 'spots' }, tod: { dawn: 1.3, day: 0.9, dusk: 1.4, night: 1.7, rain: 1.1 } },
+  { id: 'glacierpike', name: 'Glacier Pike', rarity: 3, spots: ['fjord'], depth: [1.2, 2.8], bite: 1.9, fight: 0.7, stamina: 52, weightKg: [1.2, 6.8], lengthCm: [42, 92], price: 128, body: { len: 1.38, hue: 195, belly: '#e8f4f8', pattern: 'stripes' }, tod: { dawn: 1.2, day: 0.7, dusk: 1.5, night: 1.6, rain: 0.9 } },
+  { id: 'moonlitcod', name: 'Moonlit Cod', rarity: 3, spots: ['fjord', 'pier'], depth: [1.6, 3.4], bite: 1.8, fight: 0.56, stamina: 48, weightKg: [0.9, 5.6], lengthCm: [34, 76], price: 118, body: { len: 1.08, hue: 225, belly: '#eef2f8', pattern: 'spots' }, tod: { dawn: 0.9, day: 0.6, dusk: 1.4, night: 1.9, rain: 1 } },
+  { id: 'prismsalmon', name: 'Prism Salmon', rarity: 4, spots: ['fjord', 'river'], depth: [0.9, 2.2], bite: 2.2, fight: 0.82, stamina: 68, weightKg: [1.6, 8.4], lengthCm: [48, 102], price: 265, body: { len: 1.28, hue: 300, belly: '#f4e8f8', pattern: 'scales' }, tod: { dawn: 1.5, day: 0.8, dusk: 1.6, night: 1.8, rain: 1.2 } },
+  { id: 'borealis', name: 'Borealis Serpent', rarity: 5, spots: ['fjord', 'lake'], depth: [2.0, 4.8], bite: 3.7, fight: 0.99, stamina: 165, weightKg: [8.0, 32.0], lengthCm: [110, 230], price: 920, body: { len: 1.62, hue: 168, belly: '#e6f8ee', pattern: 'scales' }, tod: { dawn: 0.7, day: 0.2, dusk: 1.5, night: 2.3, rain: 1 } },
 ];
 
 export const SPECIES_BY_ID = Object.fromEntries(SPECIES.map((s) => [s.id, s]));
@@ -61,14 +68,16 @@ export function speciesAtSpot(spotId) {
 }
 
 // Relative encounter weight: rarer fish are scarcer; time-of-day and weather
-// bend the table; deeper casts favour deep species.
+// bend the table; deeper casts favour deep species. During a Feeding Rush the
+// big fish come up to feed: rarity 3+ weights nearly double.
 export function encounterWeight(species, ctx) {
   const rarityBase = [0, 100, 55, 26, 10, 3][species.rarity];
   const tod = species.tod[ctx.phase] ?? 1;
   const rain = ctx.weather === 'rain' ? (species.tod.rain ?? 1) : 1;
   const depthMid = (species.depth[0] + species.depth[1]) / 2;
   const depthFit = Math.max(0.25, 1.35 - Math.abs(depthMid - ctx.castDepth) * 0.35);
-  return rarityBase * tod * rain * depthFit;
+  const rush = ctx.rush && species.rarity >= 3 ? 1.9 : 1;
+  return rarityBase * tod * rain * depthFit * rush;
 }
 
 // Legendary shadow bosses: each legendary has a home spot and a signature
@@ -80,6 +89,7 @@ export const BOSS_LORE = {
   goldmarlin: 'A spear of sunset gold breaches beyond the pier lanterns.',
   stormking: 'Thunder walks the lake bottom. The Storm King is feeding.',
   leviathan: 'A lantern the size of a barrel drifts up from the black water.',
+  borealis: 'The northern lights bend down to the ice — and something bends back.',
 };
 
 export function isLegendary(speciesId) {
@@ -92,7 +102,8 @@ export function rollFish(rng, spotId, ctx) {
   const sizeRoll = Math.pow(rng.float(), 1.6); // most fish are modest, trophies are rare
   const weightKg = species.weightKg[0] + sizeRoll * (species.weightKg[1] - species.weightKg[0]);
   const lengthCm = species.lengthCm[0] + sizeRoll * (species.lengthCm[1] - species.lengthCm[0]);
-  const shiny = rng.chance(0.012);
+  // shinies flash twice as often while the water is in a Feeding Rush
+  const shiny = rng.chance(ctx.rush ? 0.024 : 0.012);
   const trophy = sizeRoll > 0.92;
   return { speciesId: species.id, weightKg, lengthCm, shiny, trophy };
 }

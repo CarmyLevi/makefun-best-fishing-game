@@ -73,12 +73,51 @@ export function nextTierCost(gear, lineId) {
   return line.tiers[tier + 1].cost;
 }
 
+// Streak combo: consecutive landed fish build a hot streak. The combo tier
+// multiplies the sale price of every fish caught while the streak is alive,
+// so a long run of clean landings is worth far more than the same fish
+// caught one at a time. A snapped line or an escape breaks the streak.
+export const COMBO_TIERS = [
+  { minStreak: 0, mult: 1, label: 'x1' },
+  { minStreak: 3, mult: 1.5, label: 'x1.5' },
+  { minStreak: 5, mult: 2, label: 'x2' },
+  { minStreak: 8, mult: 2.5, label: 'x2.5' },
+  { minStreak: 12, mult: 3, label: 'x3' },
+];
+
+export function comboTier(streak) {
+  let tier = 0;
+  COMBO_TIERS.forEach((t, i) => { if (streak >= t.minStreak) tier = i; });
+  return tier;
+}
+
+export function comboMultiplier(streak) {
+  return COMBO_TIERS[comboTier(streak)].mult;
+}
+
+export function comboLabel(streak) {
+  return COMBO_TIERS[comboTier(streak)].label;
+}
+
+export function nextComboAt(streak) {
+  const next = COMBO_TIERS.find((t) => t.minStreak > streak);
+  return next ? next.minStreak : null;
+}
+
 export function fishPrice(catchEntry) {
   const species = SPECIES_BY_ID[catchEntry.speciesId];
   let price = species.price * catchEntry.weightKg;
   if (catchEntry.shiny) price *= 4;
   if (catchEntry.trophy) price *= 1.25;
+  if (catchEntry.comboMult) price *= catchEntry.comboMult;
   return Math.round(price);
+}
+
+// The combo bonus alone, for the catch card's "+$X combo" line.
+export function comboBonus(catchEntry) {
+  if (!catchEntry.comboMult || catchEntry.comboMult <= 1) return 0;
+  const base = fishPrice({ ...catchEntry, comboMult: 1 });
+  return fishPrice(catchEntry) - base;
 }
 
 export function creelValue(creel) {
@@ -91,6 +130,12 @@ export function dayGoal(day) {
 
 export function questReward(quest) {
   return 40 + quest.count * 25 + quest.rarity * 20;
+}
+
+// Weigh-In credit for a catch: combo tiers add bonus kg on top of the real
+// weight, so a hot streak climbs the leaderboard faster than raw kilos do.
+export function tourneyCredit(catchEntry, streak) {
+  return catchEntry.weightKg * (1 + comboTier(streak) * 0.1);
 }
 
 // One-line gear summary for HUDs and test output, e.g. "Rod 2 · Lure 1".
