@@ -5,12 +5,13 @@
 import { Rng } from './rng.js';
 import { rollFish, SPECIES_BY_ID } from './fish-data.js';
 import { SPOTS_BY_ID, spotDepthAt } from './spots.js';
-import { gearStats, nextTierCost, fishPrice, comboLabel, comboTier } from './economy.js';
+import { gearStatsWithLure, nextTierCost, fishPrice, comboLabel, comboTier, CRAFT_BY_TIER } from './economy.js';
 import {
   newGame, loadFrom, saveTo, advanceMinutes, recordCatch, claimQuest,
   sellCreel, buyGear, unlockSpot, endDay, phaseForMinute,
   bossActive, effectiveWeather, keepInAquarium, activeRush, breakStreak,
-  tournamentStanding, rivalTaunt,
+  tournamentStanding, rivalTaunt, moonForState, moonForecast,
+  craftLure, equipLure, viewAlbum, drillIceHole, setIceDepth, iceMatchFor,
 } from './state.js';
 import { castArc, biteDelay, newFight, newBossFight, applyHook, stepFight, CAST_TIME_MIN, BOSS_PHASES, bossEnraged } from './minigame.js';
 import { createInput } from './input.js';
@@ -110,7 +111,7 @@ function splash(x, y, n = 14, color = '#dff6ff') {
 }
 
 function stats() {
-  return gearStats(state.gear);
+  return gearStatsWithLure(state.gear, state.equippedLure ?? 0);
 }
 
 function startCharge() {
@@ -134,15 +135,29 @@ function releaseCast() {
 function landCast() {
   const cast = view.cast;
   view.cast = null;
+  // Ice fishing: a drilled fjord hole fishes vertically at the sonar target
+  // depth instead of the cast arc's depth.
+  const iceFishing = state.spotId === 'fjord' && state.ice?.drilled;
+  if (iceFishing) {
+    cast.depth = state.ice.targetDepth;
+    cast.tx = 1092;
+    cast.ty = 668;
+  }
   view.bobber = { x: cast.tx, y: cast.ty };
   splash(cast.tx, cast.ty, 16);
   SFX.splash();
   const rush = activeRush(state);
+  const eff = stats();
+  const iceMatch = iceFishing && iceMatchFor(state, cast.depth);
   const ctxFish = {
     phase: phaseForMinute(state.minute),
     weather: effectiveWeather(state),
     castDepth: cast.depth,
     rush: !!rush,
+    moon: moonForState(state),
+    lureRarity: eff.lureRarity,
+    lureShiny: eff.lureShiny,
+    iceMatch,
   };
   pendingFish = rollFish(rng, state.spotId, ctxFish);
   const boss = bossActive(state);
@@ -160,9 +175,10 @@ function landCast() {
     showBanner(`👁 THE SHADOW STIRS — ${sp.name.toUpperCase()}!`);
   }
   biteAt = biteDelay(rng, SPECIES_BY_ID[pendingFish.speciesId], stats(), effectiveWeather(state), !!rush);
+  if (iceMatch) biteAt *= 0.7; // sonar-matched ice casts bite faster
   phase = 'waiting';
   phaseTimer = 0;
-  say(`Cast ${Math.round(cast.depth * 7)}m · depth ${cast.depth.toFixed(1)}m`);
+  say(iceMatch ? `🧊 SONAR MATCH at ${cast.depth.toFixed(1)}m — something is down there!` : `Cast ${Math.round(cast.depth * 7)}m · depth ${cast.depth.toFixed(1)}m`);
   if (advanceMinutes(state, CAST_TIME_MIN)) return finishDay();
 }
 
@@ -268,7 +284,8 @@ function handlePresses() {
         view.screen = 'play';
         view.summary = null;
         const bossName = state.boss ? SPECIES_BY_ID[state.boss.speciesId].name : 'a legend';
-        say(`Day ${state.day} — ${state.weather} skies · shadow: ${bossName}`);
+        const fc = moonForecast(state);
+        say(`Day ${state.day} — ${state.weather} skies · ${fc.moon.icon} ${fc.moon.name} · shadow: ${bossName}`);
         if (state.boss) showBanner(`👁 TODAY'S SHADOW: ${bossName.toUpperCase()}`);
       }
       continue;
@@ -287,6 +304,34 @@ function handlePresses() {
     }
     if (view.screen === 'trophy') {
       if (code === 'KeyT' || code === 'Escape') view.screen = 'play';
+      continue;
+    }
+    if (view.screen === 'album') {
+      if (code === 'KeyV' || code === 'Escape') {
+        viewAlbum(state); // NEW stamps clear once the album has been seen
+        saveTo(storage, state);
+        view.screen = 'play';
+      }
+      continue;
+    }
+    if (view.screen === 'craft') {
+      if (code === 'KeyC' || code === 'Escape') view.screen = 'play';
+      else if (['Digit1', 'Digit2', 'Digit3'].includes(code)) {
+        const tier = Number(code.slice(-1));
+        if ((state.craftedLures ?? []).includes(tier)) {
+          if (equipLure(state, tier)) { say(`${CRAFT_BY_TIER[tier].name} equipped`); SFX.buy(); }
+        } else if (craftLure(state, tier)) {
+          say(`🔨 Crafted the ${CRAFT_BY_TIER[tier].name}!`);
+          SFX.quest();
+        } else {
+          say('Not enough parts yet — land more fish');
+          SFX.denied();
+        }
+      } else if (code === 'Digit0') {
+        equipLure(state, 0);
+        say('Crafted lure unequipped');
+      }
+      saveTo(storage, state);
       continue;
     }
     if (view.screen === 'shop') {
@@ -319,6 +364,23 @@ function handlePresses() {
     if (code === 'KeyA') { view.screen = 'aquarium'; continue; }
     if (code === 'KeyT') { view.screen = 'trophy'; continue; }
     if (code === 'KeyH') { view.screen = 'help'; continue; }
+    if (code === 'KeyC') { view.screen = 'craft'; continue; }
+    if (code === 'KeyV') { view.screen = 'album'; continue; }
+    if (code === 'KeyI') {
+      if (state.spotId !== 'fjord') say('Ice fishing needs the Aurora Fjord');
+      else if (drillIceHole(state)) {
+        say(`🧊 Hole drilled — ${state.ice.holeDepth.toFixed(1)}m of black water. ↑↓ sets depth`);
+        SFX.splash();
+        saveTo(storage, state);
+      }
+      continue;
+    }
+    if (code === 'ArrowDown' || code === 'ArrowUp') {
+      const d = setIceDepth(state, (state.ice?.targetDepth ?? 2.4) + (code === 'ArrowDown' ? 0.4 : -0.4));
+      say(`🎯 Sonar target depth ${d.toFixed(1)}m`);
+      saveTo(storage, state);
+      continue;
+    }
     if (code === 'action-down') {
       if (phase === 'idle') startCharge();
       else if (phase === 'bite') hookFish();
@@ -436,7 +498,7 @@ function update(dt) {
   }
 
   view.hint =
-    phase === 'idle' ? 'Hold SPACE to charge a cast · B shop · L logbook · A aquarium · T trophies' :
+    phase === 'idle' ? 'Hold SPACE to charge a cast · B shop · C bench · V album · I drill ice · ↑↓ depth' :
     phase === 'charging' ? 'Release to cast!' :
     phase === 'waiting' ? 'Wait for the bite…' :
     phase === 'bite' ? 'NOW! Tap SPACE!' :

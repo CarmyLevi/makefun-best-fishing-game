@@ -2,15 +2,17 @@
 // Output is deterministic: two runs must be byte-identical.
 
 import { Rng, hashSeed } from './game/src/rng.js';
-import { SPECIES, SPECIES_BY_ID, speciesAtSpot, rollFish } from './game/src/fish-data.js';
+import { SPECIES, SPECIES_BY_ID, speciesAtSpot, rollFish, moonMultiplier, guildOf, activeGuild } from './game/src/fish-data.js';
 import { SPOTS } from './game/src/spots.js';
-import { GEAR_LINES, gearStats, fishPrice, creelValue, dayGoal, gearSummary, totalGearValue, comboTier, comboMultiplier, comboBonus, tourneyCredit } from './game/src/economy.js';
+import { GEAR_LINES, gearStats, fishPrice, creelValue, dayGoal, gearSummary, totalGearValue, comboTier, comboMultiplier, comboBonus, tourneyCredit, partsForCatch, canCraft, gearStatsWithLure, CRAFT_LURES } from './game/src/economy.js';
 import {
   newGame, recordCatch, sellCreel, buyGear, unlockSpot, serialize, deserialize,
   questsForDay, weatherForDay, phaseForMinute, daySummary, minutesLeftInDay,
   frontForDay, activeFront, effectiveWeather, bossWindowForDay, bossActive,
   tournamentForDay, tournamentStanding, settleTournament, keepInAquarium, aquariumList, endDay,
   rushForDay, activeRush, rushMinutesLeft, breakStreak, rivalTaunt, trophyWall, skyAt, sunPosition,
+  MOON_PHASES, moonPhaseForDay, moonForState, moonForecast, craftLure, equipLure, partsSummary,
+  albumStats, viewAlbum, drillIceHole, setIceDepth, sonarBands, iceMatchFor,
 } from './game/src/state.js';
 import { simulateFight, simulateBossFight, smartPolicy, greedyPolicy, newFight, newBossFight, bossPhaseFor, applyHook, tensionZone, biteDelay, bossEnraged } from './game/src/minigame.js';
 import { encounterWeight } from './game/src/fish-data.js';
@@ -42,8 +44,8 @@ function check(name, condition) {
 
 // Fish table integrity
 {
-  check('fish: exactly 42 species', SPECIES.length === 42);
-  check('fish: unique ids', new Set(SPECIES.map((s) => s.id)).size === 42);
+  check('fish: exactly 48 species', SPECIES.length === 48);
+  check('fish: unique ids', new Set(SPECIES.map((s) => s.id)).size === 48);
   check('fish: six legendaries', SPECIES.filter((s) => s.rarity === 5).length === 6);
   check('fish: five rarity tiers present', [1, 2, 3, 4, 5].every((r) => SPECIES.some((s) => s.rarity === r)));
   check('fish: every spot has 6+ species', SPOTS.every((sp) => speciesAtSpot(sp.id).length >= 6));
@@ -212,7 +214,7 @@ console.log(passed > 0 && !process.exitCode ? `ALL ${passed} TESTS PASSED` : 'TE
 // rival dialog, continuous sky, boss enrage
 {
   check('spots: five spots, fjord is the priciest', SPOTS.length === 5 && SPOTS.find((s) => s.id === 'fjord').unlock === 1500);
-  check('fish: fjord has 6 species incl. the Borealis Serpent', speciesAtSpot('fjord').length === 6 && SPECIES_BY_ID.borealis.rarity === 5);
+  check('fish: fjord has 10 species incl. the Borealis Serpent', speciesAtSpot('fjord').length === 10 && SPECIES_BY_ID.borealis.rarity === 5);
   const s0 = newGame('v4-unlock');
   s0.money = 2000;
   check('spots: fjord unlocks for $1500', unlockSpot(s0, 'fjord') && s0.unlockedSpots.includes('fjord') && s0.money === 500);
@@ -266,7 +268,7 @@ console.log(passed > 0 && !process.exitCode ? `ALL ${passed} TESTS PASSED` : 'TE
   recordCatch(sw, { speciesId: 'borealis', weightKg: 24.5, lengthCm: 196, shiny: true, trophy: true, boss: true });
   recordCatch(sw, { speciesId: 'perch', weightKg: 0.4, lengthCm: 20, shiny: false, trophy: false });
   const wall = trophyWall(sw);
-  check('trophy: wall lists heaviest first + boss gold', wall.plaques.length === 2 && wall.heaviest.species.id === 'borealis' && wall.bossTrophies.length === 1 && wall.speciesTotal === 42);
+  check('trophy: wall lists heaviest first + boss gold', wall.plaques.length === 2 && wall.heaviest.species.id === 'borealis' && wall.bossTrophies.length === 1 && wall.speciesTotal === 48);
 
   const st = newGame('v4-taunt');
   st.tournament = tournamentForDay('v4-taunt', 3);
@@ -287,4 +289,99 @@ console.log(passed > 0 && !process.exitCode ? `ALL ${passed} TESTS PASSED` : 'TE
   const migrated = deserialize(JSON.stringify({ ...s, rush: undefined, streak: undefined, bestStreak: undefined }));
   check('state: save migration fills v4 fields', migrated.rush !== null && migrated.streak === 0 && migrated.bestStreak === 0);
   console.log(!process.exitCode ? 'V4 TESTS PASSED' : 'V4 TESTS FAILED');
+}
+
+// v5 headline systems: moon-phase rotation, tackle crafting, fish-card album,
+// ice fishing with sonar depths
+{
+  check('moon: 8 phases, full moon brightest', MOON_PHASES.length === 8 && MOON_PHASES[4].illumination === 1 && MOON_PHASES[0].illumination < 0.1);
+  check('moon: deterministic per seed+day', moonPhaseForDay('v5', 3).index === moonPhaseForDay('v5', 3).index);
+  check('moon: cycle advances one phase per day', (moonPhaseForDay('v5', 4).index - moonPhaseForDay('v5', 3).index + 8) % 8 === 1);
+  check('moon: full cycle returns after 8 days', moonPhaseForDay('v5', 11).index === moonPhaseForDay('v5', 3).index);
+  check('fish: six moon-affinity species', SPECIES.filter((s) => typeof s.moon === 'number').length === 6);
+  check('fish: fjord pool grew to 10 species', speciesAtSpot('fjord').length === 10);
+  const full = MOON_PHASES[4];
+  const newMoon = MOON_PHASES[0];
+  check('moon: favoured species hunts 2.2x on its phase', moonMultiplier(SPECIES_BY_ID.moonperch, full) > 2.2);
+  check('moon: opposite phase suppresses affinity species', moonMultiplier(SPECIES_BY_ID.crescentdace, MOON_PHASES[5]) < 1);
+  check('moon: full moon lifts every Night Owl', moonMultiplier(SPECIES_BY_ID.leviathan, full) > moonMultiplier(SPECIES_BY_ID.leviathan, newMoon));
+  check('guild: night specialists are Night Owls', guildOf(SPECIES_BY_ID.auroraghost) === 'night' && guildOf(SPECIES_BY_ID.crescentdace) === 'dawn');
+  check('guild: active crew follows the clock phase', activeGuild('night').name === 'Night Owls' && activeGuild('dawn').name === 'Dawn Risers');
+  const ctxMoon = { phase: 'night', weather: 'clear', castDepth: 1.6, moon: full };
+  const ctxNoMoon = { phase: 'night', weather: 'clear', castDepth: 1.6 };
+  check('moon: encounter weight rises for favoured species', encounterWeight(SPECIES_BY_ID.moonperch, ctxMoon) > encounterWeight(SPECIES_BY_ID.moonperch, ctxNoMoon) * 2);
+  const sm = newGame('v5-moon');
+  sm.moon = MOON_PHASES[4];
+  sm.unlockedSpots = ['pond', 'river', 'lake', 'pier', 'fjord'];
+  const fc = moonForecast(sm);
+  check('moon: forecast names tonight\'s favoured species', fc.favoured.some((s) => s.id === 'moonperch') && fc.favoured.some((s) => s.id === 'auroraghost') && fc.nightBoost > 1.6);
+  check('moon: state carries tonight\'s phase', moonForState(sm).index === 4 && moonForState(newGame('v5-moon')).index === moonPhaseForDay('v5-moon', 1).index);
+
+  // crafting: parts drop by rarity, three tiers craft + equip, bonuses stack
+  check('craft: common drops scales only', JSON.stringify(partsForCatch({ speciesId: 'perch', shiny: false, trophy: false })) === JSON.stringify({ scale: 1, fin: 0, glow: 0, prism: 0 }));
+  const bossParts = partsForCatch({ speciesId: 'borealis', shiny: true, trophy: true, boss: true });
+  check('craft: shiny boss drops every part type', bossParts.scale === 3 && bossParts.fin === 2 && bossParts.glow === 2 && bossParts.prism === 2);
+  check('craft: three tiers, costs grow', CRAFT_LURES.length === 3 && CRAFT_LURES[2].biteRate > CRAFT_LURES[1].biteRate && CRAFT_LURES[1].biteRate > CRAFT_LURES[0].biteRate);
+  const sc = newGame('v5-craft');
+  check('craft: cannot craft without parts', !craftLure(sc, 1) && !canCraft(sc.parts, 1));
+  sc.parts = { scale: 6, fin: 2, glow: 0, prism: 0 };
+  check('craft: tier 1 crafts, spends parts, auto-equips', craftLure(sc, 1) && sc.parts.scale === 0 && sc.equippedLure === 1);
+  check('craft: cannot craft the same tier twice', !craftLure(sc, 1));
+  sc.parts = { scale: 8, fin: 6, glow: 2, prism: 0 };
+  check('craft: tier 2 crafts and equips', craftLure(sc, 2) && sc.equippedLure === 2);
+  check('craft: equip swaps between owned tiers', equipLure(sc, 1) && sc.equippedLure === 1 && equipLure(sc, 2) && sc.equippedLure === 2);
+  check('craft: cannot equip an uncrafted tier', !equipLure(sc, 3));
+  const plain = gearStatsWithLure(sc.gear, 0);
+  const prismStats = gearStatsWithLure(sc.gear, 2);
+  check('craft: equipped lure stacks bite + rarity', prismStats.biteRate > plain.biteRate && prismStats.lureRarity === 1.28 && prismStats.lureShiny > 0);
+  const ctxLure = { phase: 'day', weather: 'clear', castDepth: 2, lureRarity: 1.55 };
+  const ctxPlain = { phase: 'day', weather: 'clear', castDepth: 2 };
+  check('craft: lure lifts rare encounter weight only', encounterWeight(SPECIES_BY_ID.pike, ctxLure) > encounterWeight(SPECIES_BY_ID.pike, ctxPlain) && encounterWeight(SPECIES_BY_ID.perch, ctxLure) === encounterWeight(SPECIES_BY_ID.perch, ctxPlain));
+  const sc2 = newGame('v5-parts');
+  const pc = recordCatch(sc2, { speciesId: 'koi', weightKg: 2, lengthCm: 40, shiny: false, trophy: false });
+  check('craft: recordCatch banks parts + returns them', pc.parts.glow === 1 && partsSummary(sc2).glow === 1 && partsSummary(sc2).total >= 4);
+
+  // album: cards, rarity frames, completion %, NEW stamps
+  const sa = newGame('v5-album');
+  const a0 = albumStats(sa);
+  check('album: empty album is 0 of 48', a0.known === 0 && a0.total === 48 && a0.pct === 0 && a0.cards.length === 48);
+  recordCatch(sa, { speciesId: 'perch', weightKg: 0.4, lengthCm: 20, shiny: true, trophy: false });
+  recordCatch(sa, { speciesId: 'borealis', weightKg: 24, lengthCm: 190, shiny: false, trophy: true, boss: true });
+  const a1 = albumStats(sa);
+  check('album: completion % tracks known cards', a1.known === 2 && a1.pct === Math.round((2 / 48) * 100));
+  check('album: per-rarity bars split correctly', a1.byRarity[0].known === 1 && a1.byRarity[4].known === 1 && a1.byRarity[4].total === 6);
+  check('album: legendary card wears the gold frame', a1.cards.find((c) => c.species.id === 'borealis').frame === '#ffd166');
+  check('album: new species carry NEW stamps', a1.newCount === 2 && a1.cards.find((c) => c.species.id === 'perch').isNew);
+  check('album: shiny counter adds up', a1.shinies === 1);
+  viewAlbum(sa);
+  check('album: viewing clears NEW stamps', albumStats(sa).newCount === 0);
+
+  // ice fishing: drill, sonar bands, depth match
+  const si = newGame('v5-ice');
+  check('ice: cannot drill away from the fjord', !drillIceHole(si));
+  si.unlockedSpots = ['pond', 'river', 'lake', 'pier', 'fjord'];
+  si.spotId = 'fjord';
+  check('ice: drill opens a hole with a depth', drillIceHole(si) && si.ice.drilled && si.ice.holeDepth > 0 && si.ice.holes === 1);
+  check('ice: second drill counts another hole', drillIceHole(si) && si.ice.holes === 2);
+  check('ice: target depth clamps to the spot range', setIceDepth(si, 99) === 5 && setIceDepth(si, 0) === 1.2);
+  setIceDepth(si, 2.6);
+  const bands = sonarBands(si);
+  check('ice: sonar shows 5 depth bands', bands.length === 5 && bands[0].depth < bands[4].depth);
+  check('ice: bands carry fjord blips', bands.some((b) => b.blips.length > 0) && bands.flatMap((b) => b.blips).every((bl) => SPECIES_BY_ID[bl.speciesId].spots.includes('fjord')));
+  check('ice: nearest band is the active one', bands.filter((b) => b.active).length === 1 && Math.abs(bands.find((b) => b.active).depth - 2.6) <= 0.45);
+  const activeBand = bands.find((b) => b.active);
+  check('ice: cast on the target blip band matches', activeBand.blips.length > 0 && iceMatchFor(si, 2.6));
+  check('ice: cast far from the sonar target does not match', !iceMatchFor(si, 5.0) && !iceMatchFor(si, 1.2));
+  const ctxIce = { phase: 'night', weather: 'clear', castDepth: 2.4, iceMatch: true };
+  const ctxNoIce = { phase: 'night', weather: 'clear', castDepth: 2.4 };
+  check('ice: sonar match pays 1.8x encounter weight', Math.abs(encounterWeight(SPECIES_BY_ID.glacierpike, ctxIce) / encounterWeight(SPECIES_BY_ID.glacierpike, ctxNoIce) - 1.8) < 1e-9);
+  const si2 = newGame('v5-ice2');
+  si2.spotId = 'fjord';
+  check('ice: no match before drilling', !iceMatchFor(si2, 2.4));
+
+  const migrated5 = deserialize(JSON.stringify({ ...sc, moon: undefined, parts: undefined, craftedLures: undefined, equippedLure: undefined, ice: undefined, albumNew: undefined }));
+  check('state: save migration fills v5 fields', migrated5.moon !== null && migrated5.parts.scale === 0 && Array.isArray(migrated5.craftedLures) && migrated5.ice.drilled === false && Array.isArray(migrated5.albumNew));
+  const round5 = deserialize(serialize(sc));
+  check('state: v5 save round-trip keeps lures + parts', round5.equippedLure === 2 && round5.craftedLures.length === 2);
+  console.log(!process.exitCode ? 'V5 TESTS PASSED' : 'V5 TESTS FAILED');
 }

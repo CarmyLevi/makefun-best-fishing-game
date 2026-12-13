@@ -3,9 +3,9 @@
 // HUD panels. A single draw(view) paints one frame; view.t drives ambient
 // motion so screenshots are deterministic at a fixed t.
 
-import { SPECIES_BY_ID, RARITY_NAMES, BOSS_LORE } from './fish-data.js';
-import { GEAR_LINES, fishPrice, creelValue, dayGoal, comboLabel, comboTier, comboBonus, nextComboAt } from './economy.js';
-import { clockLabel, phaseForMinute, effectiveWeather, activeFront, activeRush, rushMinutesLeft, bossActive, tournamentStanding, aquariumList, skyAt, sunPosition, trophyWall, rivalTaunt } from './state.js';
+import { SPECIES_BY_ID, RARITY_NAMES, BOSS_LORE, GUILDS, guildOf } from './fish-data.js';
+import { GEAR_LINES, fishPrice, creelValue, dayGoal, comboLabel, comboTier, comboBonus, nextComboAt, CRAFT_LURES, PART_TYPES, canCraft, craftCostLabel } from './economy.js';
+import { clockLabel, phaseForMinute, effectiveWeather, activeFront, activeRush, rushMinutesLeft, bossActive, tournamentStanding, aquariumList, skyAt, sunPosition, trophyWall, rivalTaunt, moonForState, moonForecast, albumStats, partsSummary, sonarBands, RARITY_FRAMES } from './state.js';
 import { BOSS_PHASES, bossEnraged } from './minigame.js';
 import { SPOTS } from './spots.js';
 
@@ -231,20 +231,36 @@ function drawSky(ctx, view) {
     drawAurora(ctx, view, night ? 1 : 0.55);
   }
   if (night) {
-    // full moon, high over the fjord, with a halo
+    // tonight's moon phase, high over the fjord: the lit disc is masked by a
+    // shadow circle whose offset follows the 8-phase cycle, so a crescent
+    // night genuinely looks different from a full-moon night
+    const moon = moonForState(state);
     const mx = 880;
     const my = 92;
     const halo = ctx.createRadialGradient(mx, my, 10, mx, my, 150);
-    halo.addColorStop(0, 'rgba(230,242,255,0.5)');
+    halo.addColorStop(0, `rgba(230,242,255,${0.18 + moon.illumination * 0.4})`);
     halo.addColorStop(1, 'rgba(230,242,255,0)');
     ctx.fillStyle = halo;
     ctx.fillRect(mx - 160, my - 160, 320, 320);
+    ctx.save();
+    ctx.beginPath(); ctx.arc(mx, my, 34, 0, Math.PI * 2); ctx.clip();
+    ctx.fillStyle = '#2a3a5e';
+    ctx.fillRect(mx - 34, my - 34, 68, 68);
     ctx.fillStyle = '#f4f6e8';
     ctx.beginPath(); ctx.arc(mx, my, 34, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = 'rgba(190,200,190,0.5)';
+    // shadow disc: centred at new moon, sliding fully off-disc by full moon
+    // (left for waxing phases so the lit crescent grows from the right)
+    const waxing = moon.index <= 4;
+    const slide = moon.illumination * 72 * (waxing ? -1 : 1);
+    ctx.fillStyle = '#16244a';
+    ctx.beginPath(); ctx.arc(mx + slide, my, 31, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(190,200,190,0.45)';
     ctx.beginPath(); ctx.arc(mx - 10, my + 6, 7, 0, Math.PI * 2); ctx.fill();
     ctx.beginPath(); ctx.arc(mx + 12, my - 9, 5, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(mx + 4, my + 14, 4, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(230,242,255,0.5)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(mx, my, 34, 0, Math.PI * 2); ctx.stroke();
   } else if (weather !== 'fog' && weather !== 'storm') {
     // the sun rides its arc across the day; low sun = big warm disc
     const low = sun.elevation < 0.35;
@@ -857,6 +873,172 @@ function drawHud(ctx, view) {
   }
 }
 
+// Moon dial (v5): tonight's phase as a ring of 8 phase pips with the current
+// one lit, the phase name, the rotation crew feeding now, and tonight's
+// favoured species — the whole day/night rotation system in one glance.
+function drawMoonDial(ctx, view) {
+  const { state } = view;
+  const fc = moonForecast(state);
+  const moon = fc.moon;
+  panel(ctx, 440, 76, 400, 86, 'rgba(16,20,52,0.9)');
+  text(ctx, `${moon.icon} MOON DIAL`, 456, 94, { size: 15, weight: '900', color: '#dbe7ff' });
+  text(ctx, moon.name, 824, 94, { size: 15, weight: '900', align: 'right', color: '#f4f6e8' });
+  // 8 phase pips in a ring arc
+  for (let i = 0; i < 8; i++) {
+    const px = 468 + i * 34;
+    const py = 118;
+    const lit = i === moon.index;
+    ctx.beginPath(); ctx.arc(px, py, lit ? 11 : 8, 0, Math.PI * 2);
+    ctx.fillStyle = lit ? '#f4f6e8' : 'rgba(180,200,240,0.25)';
+    ctx.fill();
+    if (lit) {
+      ctx.strokeStyle = '#ffd166';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath(); ctx.arc(px, py, 13.5, 0, Math.PI * 2); ctx.stroke();
+    }
+    // phase shadow sliver on each pip: centred at new moon, off-disc at full
+    const illum = [0.04, 0.22, 0.5, 0.78, 1, 0.78, 0.5, 0.22][i];
+    ctx.save();
+    ctx.beginPath(); ctx.arc(px, py, lit ? 11 : 8, 0, Math.PI * 2); ctx.clip();
+    ctx.fillStyle = 'rgba(16,20,52,0.9)';
+    ctx.beginPath(); ctx.arc(px + (i <= 4 ? -1 : 1) * illum * 22, py, (lit ? 11 : 8) * 0.95, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+  text(ctx, `${fc.crew.icon} ${fc.crew.name} feeding · Night Owls ×${fc.nightBoost.toFixed(2)}`, 456, 140, { size: 12.5, weight: '700', color: '#a8c8ff' });
+  const fav = fc.favoured.length ? fc.favoured.map((s) => s.name).join(' · ') : 'no moon species unlocked yet';
+  text(ctx, `Tonight favours: ${fav}`, 456, 154, { size: 11.5, color: 'rgba(219,231,255,0.85)' });
+}
+
+// Crafting bench strip (v5): parts wallet + equipped lure + next craftable
+// tier, pinned under the combo pill so the bench is always one glance away.
+function drawBenchStrip(ctx, view) {
+  const { state } = view;
+  const parts = partsSummary(state);
+  panel(ctx, 12, 442, 380, 104, 'rgba(34,22,10,0.92)');
+  text(ctx, '🔨 TACKLE BENCH [C]', 26, 460, { size: 15, weight: '900', color: '#ffcf8a' });
+  const equipped = CRAFT_LURES.find((l) => l.tier === (state.equippedLure ?? 0));
+  text(ctx, equipped ? `${equipped.icon} ${equipped.name} equipped · bites ×${equipped.biteRate}` : 'No crafted lure — craft one!', 26, 480, { size: 13, weight: '700', color: '#ffe9a8' });
+  PART_TYPES.forEach((p, i) => {
+    const px = 26 + i * 92;
+    text(ctx, `${p.icon} ${parts[p.id] ?? 0}`, px, 502, { size: 14, weight: '800', color: '#f4f8f6' });
+    text(ctx, p.name.split(' ')[0], px, 516, { size: 10, color: 'rgba(240,248,250,0.7)' });
+  });
+  const next = CRAFT_LURES.find((l) => !(state.craftedLures ?? []).includes(l.tier));
+  if (next) {
+    const ready = canCraft(parts, next.tier);
+    text(ctx, ready ? `✦ ${next.name} READY to craft!` : `Next: ${next.name} (${craftCostLabel(next.tier)})`, 26, 534, { size: 11.5, weight: '700', color: ready ? '#7be495' : '#bfe3ea' });
+  } else {
+    text(ctx, '✦ All 3 lure tiers crafted!', 26, 534, { size: 11.5, weight: '700', color: '#7be495' });
+  }
+}
+
+// Album strip (v5): completion ring + the six most recent cards as mini
+// rarity-framed thumbnails under the daily orders.
+function drawAlbumStrip(ctx, view) {
+  const { state } = view;
+  const album = albumStats(state);
+  panel(ctx, 972, 436, 296, 128, 'rgba(24,14,40,0.92)');
+  text(ctx, `🃏 FISH-CARD ALBUM [V] · ${album.pct}%`, 988, 456, { size: 14, weight: '900', color: '#d8b8ff' });
+  // completion bar
+  ctx.fillStyle = '#3a2a5e';
+  rr(ctx, 988, 468, 264, 10, 5); ctx.fill();
+  ctx.fillStyle = '#b07fe8';
+  rr(ctx, 988, 468, 264 * (album.pct / 100), 10, 5); ctx.fill();
+  text(ctx, `${album.known}/${album.total} cards · ✨${album.shinies} shinies${album.newCount ? ` · ${album.newCount} NEW!` : ''}`, 988, 492, { size: 11.5, color: '#e6dcff' });
+  const recent = album.cards.filter((c) => c.entry).slice(-6);
+  recent.forEach((c, i) => {
+    const cx = 988 + i * 45;
+    rr(ctx, cx, 504, 40, 48, 6);
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.fill();
+    ctx.strokeStyle = c.frame;
+    ctx.lineWidth = c.species.rarity === 5 ? 2.4 : 1.4;
+    ctx.stroke();
+    drawFish(ctx, c.species, cx + 20, 524, 26, { shiny: c.entry.shiny > 0 });
+    if (c.isNew) text(ctx, 'NEW', cx + 20, 545, { size: 8, weight: '900', align: 'center', color: '#7be495' });
+  });
+}
+
+// Sonar mini-readout (v5, fjord only): five depth bands with fish blips; the
+// band nearest your target depth is highlighted, and a match means the next
+// cast at that depth gets the ice-match bonus.
+function drawSonar(ctx, view) {
+  const { state } = view;
+  if (state.spotId !== 'fjord') return;
+  const bands = sonarBands(state);
+  panel(ctx, 12, 306, 380, 128, 'rgba(6,30,44,0.94)');
+  text(ctx, state.ice?.drilled ? `🧊 ICE SONAR · hole ${state.ice.holeDepth.toFixed(1)}m · target ${state.ice.targetDepth.toFixed(1)}m [↑↓]` : '🧊 ICE FISHING — press [I] to drill a hole', 26, 326, { size: 13.5, weight: '900', color: '#a8ecff' });
+  bands.forEach((b, i) => {
+    const y = 348 + i * 17;
+    if (b.active) {
+      ctx.fillStyle = 'rgba(110,242,192,0.2)';
+      rr(ctx, 20, y - 8, 364, 16, 5); ctx.fill();
+    }
+    text(ctx, `${b.depth.toFixed(1)}m`, 26, y, { size: 11.5, weight: '800', color: b.active ? '#6ef2c0' : '#7ab8cc' });
+    b.blips.forEach((blip, j) => {
+      const bx = 84 + j * 96;
+      const r = 3 + Math.min(5, blip.strength * 2.4);
+      ctx.fillStyle = b.active ? '#6ef2c0' : 'rgba(140,220,240,0.75)';
+      ctx.beginPath(); ctx.arc(bx, y, r, 0, Math.PI * 2); ctx.fill();
+      text(ctx, SPECIES_BY_ID[blip.speciesId].name.split(' ').slice(-1)[0], bx + 10, y, { size: 10.5, color: '#cfeef8' });
+    });
+    if (!b.blips.length) text(ctx, '— empty —', 84, y, { size: 10.5, color: 'rgba(160,200,215,0.55)' });
+  });
+}
+
+// Ice sheet + drilled hole at the fjord (v5): a pale ice platform over the
+// near water with a dark hole, auger and bucket when a hole is drilled.
+function drawIceHole(ctx, view) {
+  const { state, t } = view;
+  if (state.spotId !== 'fjord' || view.screen !== 'play') return;
+  const hx = 1092;
+  const hy = 668;
+  // ice platform (bottom-right, clear of the fight panel)
+  ctx.fillStyle = 'rgba(226,242,250,0.95)';
+  ctx.beginPath();
+  ctx.moveTo(962, 700);
+  ctx.quadraticCurveTo(1092, 648, 1232, 686);
+  ctx.quadraticCurveTo(1252, 710, 1222, 726);
+  ctx.lineTo(992, 726);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(140,190,220,0.7)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(1002, 700); ctx.lineTo(1062, 684);
+  ctx.moveTo(1132, 692); ctx.lineTo(1192, 704);
+  ctx.stroke();
+  if (state.ice?.drilled) {
+    // dark hole with glowing rim + vertical line down to target depth
+    ctx.fillStyle = '#06263e';
+    ctx.beginPath(); ctx.ellipse(hx, hy, 34, 11, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#6ef2c0';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath(); ctx.ellipse(hx, hy, 34, 11, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = 'rgba(240,248,250,0.9)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(hx, hy - 4);
+    ctx.lineTo(hx, hy + 30 + state.ice.targetDepth * 6);
+    ctx.stroke();
+    // auger leaning by the hole
+    ctx.strokeStyle = '#c0392b';
+    ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.moveTo(hx + 52, hy - 34); ctx.lineTo(hx + 40, hy + 6); ctx.stroke();
+    ctx.strokeStyle = '#8b93a0';
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(hx + 38, hy - 38); ctx.lineTo(hx + 66, hy - 30); ctx.stroke();
+    // sonar ping rings
+    ctx.strokeStyle = 'rgba(110,242,192,0.5)';
+    ctx.lineWidth = 1.6;
+    const ping = 12 + ((t * 18) % 30);
+    ctx.beginPath(); ctx.ellipse(hx, hy, ping, ping * 0.32, 0, 0, Math.PI * 2); ctx.stroke();
+    text(ctx, `🎯 ${state.ice.targetDepth.toFixed(1)}m`, hx, hy - 26, { size: 13, weight: '900', align: 'center', color: '#a8ecff' });
+  } else {
+    text(ctx, '🧊 press [I] to drill', hx, hy + 4, { size: 13, weight: '800', align: 'center', color: '#2a5a74' });
+  }
+}
+
 // Compact live Weigh-In leaderboard pinned to the right edge during play:
 // your rank and kg in big type, the nearest rivals above and below you.
 function drawMiniLeaderboard(ctx, view) {
@@ -950,9 +1132,13 @@ function drawCatchCard(ctx, view) {
   if (bonus > 0) text(ctx, `🔥 COMBO ${comboLabel(fish.streak ?? 0)} · +$${bonus} streak bonus · streak ${fish.streak}`, 726, 498, { size: 15, color: '#ff9f43', weight: '800' });
   else if (fish.boss) text(ctx, '🏆 Boss trophy added to your Aquarium (A)', 726, 498, { size: 15, color: '#ffb3c0', weight: '800' });
   else if (isRecord) text(ctx, '🏆 NEW PERSONAL RECORD!', 726, 498, { size: 16, color: '#ffd166', weight: '800' });
-  if (fish.boss) text(ctx, BOSS_LORE[fish.speciesId] ?? '', 726, 524, { size: 12, color: 'rgba(240,248,250,0.85)', weight: '500' });
-  // logbook strip
-  text(ctx, `Logbook: ${Object.keys(view.state.logbook).length}/42 species · Boss wins: ${view.state.bossWins ?? 0} · Best streak: ${view.state.bestStreak ?? 0}`, 726, 548, { size: 13, color: 'rgba(240,248,250,0.8)' });
+  if (fish.boss) text(ctx, BOSS_LORE[fish.speciesId] ?? '', 726, 520, { size: 11, color: 'rgba(240,248,250,0.85)', weight: '500' });
+  // parts drop + album strip
+  const album = albumStats(view.state);
+  text(ctx, `🃏 Album: ${album.known}/${album.total} cards · ${album.pct}% · Boss wins: ${view.state.bossWins ?? 0} · Best streak: ${view.state.bestStreak ?? 0}`, 726, 540, { size: 13, color: 'rgba(240,248,250,0.8)' });
+  const parts = fish.parts ?? {};
+  const partBits = PART_TYPES.filter((p) => parts[p.id]).map((p) => `${p.icon}+${parts[p.id]}`).join(' ');
+  if (partBits) text(ctx, `🔨 Parts: ${partBits}`, 726, 558, { size: 12.5, weight: '700', color: '#ffcf8a' });
 }
 
 function drawShop(ctx, view) {
@@ -961,6 +1147,9 @@ function drawShop(ctx, view) {
   text(ctx, '🏪 Tackle Shop', 222, 158, { size: 26, weight: '900', color: '#ffd166' });
   text(ctx, `💰 ${state.money}`, 1058, 158, { size: 20, align: 'right', color: '#ffd166', weight: '800' });
   text(ctx, `Sell creel (${state.creel.length} fish) → $${creelValue(state.creel)}  [S]`, 222, 192, { size: 16, color: '#7be495' });
+  const shopParts = partsSummary(state);
+  const shopLure = CRAFT_LURES.find((l) => l.tier === (state.equippedLure ?? 0));
+  text(ctx, `🔨 Bench [C]: ${shopLure ? `${shopLure.name} equipped` : 'no crafted lure'} · parts 🐚${shopParts.scale} 🪶${shopParts.fin} ✨${shopParts.glow} 🔷${shopParts.prism} · 🃏 Album [V] ${albumStats(state).pct}%`, 222, 216, { size: 13, color: '#ffcf8a' });
   GEAR_LINES.forEach((line, i) => {
     const y = 238 + i * 62;
     const tier = state.gear[line.id];
@@ -1003,7 +1192,7 @@ function drawShop(ctx, view) {
   });
   const s = view.summary;
   if (s) {
-    text(ctx, `Day ${s.day} summary: earned $${s.earned} / goal $${s.goal} ${s.goalMet ? '✅ GOAL MET' : ''} · ${s.speciesKnown}/42 species known`, 222, 650, { size: 14.5, color: '#ffe9a8' });
+    text(ctx, `Day ${s.day} summary: earned $${s.earned} / goal $${s.goal} ${s.goalMet ? '✅ GOAL MET' : ''} · ${s.speciesKnown}/48 species known`, 222, 650, { size: 14.5, color: '#ffe9a8' });
   } else {
     text(ctx, 'Press B or Esc to return to the water', 222, 650, { size: 13, color: 'rgba(240,248,250,0.7)' });
   }
@@ -1012,13 +1201,13 @@ function drawShop(ctx, view) {
 function drawLogbook(ctx, view) {
   const { state } = view;
   panel(ctx, 90, 100, 1100, 600, 'rgba(10,24,32,0.93)');
-  text(ctx, `📖 Logbook — ${Object.keys(state.logbook).length}/42 species`, 122, 136, { size: 24, weight: '900', color: '#ffd166' });
+  text(ctx, `📖 Logbook — ${Object.keys(state.logbook).length}/48 species · see the card Album [V]`, 122, 136, { size: 24, weight: '900', color: '#ffd166' });
   const all = Object.values(SPECIES_BY_ID);
   all.forEach((sp, i) => {
-    const col = i % 7;
-    const row = Math.floor(i / 7);
-    const x = 122 + col * 152;
-    const y = 162 + row * 80;
+    const col = i % 8;
+    const row = Math.floor(i / 8);
+    const x = 122 + col * 134;
+    const y = 162 + row * 76;
     const entry = state.logbook[sp.id];
     if (entry) {
       drawFish(ctx, sp, x + 40, y + 18, 46, { shiny: entry.shiny > 0 });
@@ -1098,7 +1287,7 @@ function drawAquarium(ctx, view) {
     text(ctx, `best ${item.entry.bestKg.toFixed(2)} kg`, fx, fy + 58, { size: 11, align: 'center', color: '#bfe3ea' });
   });
   drawTournamentPanel(ctx, view, 830, 176, 348);
-  text(ctx, `Logbook ${Object.keys(state.logbook).length}/42 · Boss wins ${state.bossWins ?? 0} · Tourney wins ${state.tourneyWins ?? 0} · Best streak ${state.bestStreak ?? 0}`, 102, 610, { size: 14, color: '#ffe9a8' });
+  text(ctx, `Album ${albumStats(state).known}/48 (${albumStats(state).pct}%) · Boss wins ${state.bossWins ?? 0} · Tourney wins ${state.tourneyWins ?? 0} · Best streak ${state.bestStreak ?? 0}`, 102, 610, { size: 14, color: '#ffe9a8' });
   text(ctx, 'Press A or Esc to return to the water', 102, 644, { size: 13, color: 'rgba(240,248,250,0.7)' });
 }
 
@@ -1160,16 +1349,101 @@ function drawTrophyWall(ctx, view) {
   }
 }
 
+// Fish-Card Album (key V): all 48 species as collectible cards with rarity
+// frames (grey/green/blue/purple/gold), shiny + trophy stars, NEW stamps,
+// per-rarity completion bars and the overall collection percentage.
+function drawAlbum(ctx, view) {
+  const { state } = view;
+  const album = albumStats(state);
+  panel(ctx, 60, 84, 1160, 632, 'rgba(20,12,38,0.96)');
+  text(ctx, `🃏 FISH-CARD ALBUM — ${album.known}/${album.total} · ${album.pct}% COMPLETE`, 92, 120, { size: 24, weight: '900', color: '#d8b8ff' });
+  // per-rarity completion bars
+  album.byRarity.forEach((r, i) => {
+    const bx = 92 + i * 228;
+    text(ctx, `${RARITY_NAMES[r.rarity - 1]} ${r.known}/${r.total}`, bx, 148, { size: 12, weight: '800', color: RARITY_FRAMES[r.rarity - 1] });
+    ctx.fillStyle = '#2c1e4a';
+    rr(ctx, bx, 158, 200, 9, 4); ctx.fill();
+    ctx.fillStyle = RARITY_FRAMES[r.rarity - 1];
+    rr(ctx, bx, 158, 200 * (r.pct / 100), 9, 4); ctx.fill();
+  });
+  // card grid: 8 columns x 6 rows
+  album.cards.forEach((c, i) => {
+    const col = i % 8;
+    const row = Math.floor(i / 8);
+    const x = 92 + col * 140;
+    const y = 182 + row * 78;
+    rr(ctx, x, y, 130, 70, 8);
+    ctx.fillStyle = c.entry ? 'rgba(255,255,255,0.09)' : 'rgba(255,255,255,0.03)';
+    ctx.fill();
+    ctx.strokeStyle = c.entry ? c.frame : 'rgba(255,255,255,0.14)';
+    ctx.lineWidth = c.entry && c.species.rarity === 5 ? 2.6 : 1.4;
+    ctx.stroke();
+    if (c.entry) {
+      drawFish(ctx, c.species, x + 65, y + 24, 40, { shiny: c.entry.shiny > 0 });
+      text(ctx, c.species.name, x + 65, y + 50, { size: 10, weight: '800', align: 'center' });
+      const stars = `${c.entry.shiny ? '✨' : ''}${c.entry.bestKg >= c.species.weightKg[1] * 0.85 ? '🏆' : ''}×${c.entry.count}`;
+      text(ctx, stars, x + 65, y + 63, { size: 9.5, align: 'center', color: '#ffe9a8' });
+      if (c.isNew) {
+        ctx.fillStyle = '#7be495';
+        rr(ctx, x + 92, y + 4, 34, 14, 7); ctx.fill();
+        text(ctx, 'NEW', x + 109, y + 11, { size: 9, weight: '900', align: 'center', color: '#0d222e' });
+      }
+    } else {
+      drawFish(ctx, c.species, x + 65, y + 24, 40, { silhouette: true });
+      text(ctx, c.species.rarity === 5 ? '👁 ???' : '???', x + 65, y + 50, { size: 10, align: 'center', color: 'rgba(240,248,250,0.5)' });
+      text(ctx, `${GUILDS[c.guild].icon} ${GUILDS[c.guild].name}`, x + 65, y + 63, { size: 9, align: 'center', color: 'rgba(200,215,255,0.6)' });
+    }
+  });
+  text(ctx, 'Press V or Esc to return to the water', 92, 676, { size: 13, color: 'rgba(240,248,250,0.7)' });
+}
+
+// Tackle Crafting Bench (key C): parts wallet, three lure tiers with costs
+// and bonuses, craft/equip keys. Crafted lures stack on bought gear.
+function drawCraftBench(ctx, view) {
+  const { state } = view;
+  const parts = partsSummary(state);
+  panel(ctx, 140, 100, 1000, 600, 'rgba(30,18,8,0.96)');
+  text(ctx, '🔨 TACKLE CRAFTING BENCH', 172, 140, { size: 26, weight: '900', color: '#ffcf8a' });
+  text(ctx, 'Landed fish drop parts. Craft lures that stack on your bought gear.', 172, 166, { size: 13.5, color: '#ffe9a8' });
+  // parts wallet
+  PART_TYPES.forEach((p, i) => {
+    const x = 172 + i * 240;
+    panel(ctx, x, 186, 220, 64, 'rgba(255,255,255,0.07)');
+    text(ctx, `${p.icon} ${parts[p.id] ?? 0}`, x + 16, 212, { size: 22, weight: '900', color: '#f4f8f6' });
+    text(ctx, p.name, x + 16, 236, { size: 12, color: '#ffcf8a' });
+  });
+  // lure tiers
+  CRAFT_LURES.forEach((lure, i) => {
+    const y = 272 + i * 118;
+    const owned = (state.craftedLures ?? []).includes(lure.tier);
+    const equipped = state.equippedLure === lure.tier;
+    const ready = canCraft(parts, lure.tier);
+    panel(ctx, 172, y, 956, 104, equipped ? 'rgba(90,60,10,0.95)' : 'rgba(255,255,255,0.06)');
+    text(ctx, `${lure.icon} TIER ${lure.tier} · ${lure.name}`, 192, y + 26, { size: 19, weight: '900', color: equipped ? '#ffd166' : '#f4f8f6' });
+    text(ctx, equipped ? '● EQUIPPED' : owned ? `[${lure.tier}] equip` : ready ? `[${lure.tier}] CRAFT NOW ✦` : `[${lure.tier}] craft`, 1108, y + 26, { size: 14, weight: '800', align: 'right', color: equipped ? '#7be495' : ready ? '#7be495' : '#bfe3ea' });
+    text(ctx, lure.blurb, 192, y + 52, { size: 13.5, color: '#ffe9a8' });
+    text(ctx, `Bites ×${lure.biteRate} · Rare ×${lure.rarityBias}${lure.shinyBonus ? ` · Shiny +${(lure.shinyBonus * 100).toFixed(1)}%` : ''} · Cost: ${craftCostLabel(lure.tier)}`, 192, y + 76, { size: 13, color: '#bfe3ea' });
+    // lure glyph: spoon + hook
+    ctx.fillStyle = lure.tier === 3 ? '#b07fe8' : lure.tier === 2 ? '#a8ffc8' : '#ffcf8a';
+    ctx.beginPath(); ctx.ellipse(1050, y + 58, 26, 12, 0.5, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#e8f2f4';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath(); ctx.arc(1082, y + 70, 9, 0.4, 2.6); ctx.stroke();
+  });
+  text(ctx, 'Press 1-3 to craft/equip · 0 unequip · C or Esc to return', 172, 652, { size: 13, color: 'rgba(240,248,250,0.7)' });
+}
+
 function drawTitle(ctx, view) {
   panel(ctx, 250, 150, 780, 470, 'rgba(10,24,32,0.88)');
-  text(ctx, '🎣 TIDE & TIMBER', 640, 212, { size: 46, weight: '900', color: '#ffd166', align: 'center' });
-  text(ctx, '42 species · 6 legends · 5 spots · 20 gear upgrades', 640, 254, { size: 17, color: '#bfe3ea', align: 'center' });
-  text(ctx, '👁 Hunt the daily Legendary Shadow — a 3-phase boss fight', 640, 292, { size: 15, align: 'center', color: '#ffb3c0' });
-  text(ctx, '🔥 Build a hot streak: combo tiers pay up to ×3 · ⚡ race the Feeding Rush', 640, 320, { size: 15, align: 'center', color: '#ff9f43' });
-  text(ctx, '🏆 Win the daily Weigh-In vs 5 talking rivals · 🌌 unlock the Aurora Fjord', 640, 348, { size: 15, align: 'center', color: '#ffe9a8' });
-  text(ctx, 'Hold SPACE to charge a cast · tap SPACE on the bite · reel with care', 640, 392, { size: 15, align: 'center' });
+  text(ctx, '🎣 TIDE & TIMBER', 640, 206, { size: 46, weight: '900', color: '#ffd166', align: 'center' });
+  text(ctx, '48 species · 6 legends · 5 spots · moon cycle · crafting bench · ice fishing', 640, 246, { size: 16, color: '#bfe3ea', align: 'center' });
+  text(ctx, '🌕 Follow the Moon Dial: rotation crews + 6 moon species hunt by phase', 640, 282, { size: 15, align: 'center', color: '#dbe7ff' });
+  text(ctx, '🔨 Craft 3 lure tiers from fish parts · 🃏 complete the 48-card album', 640, 310, { size: 15, align: 'center', color: '#ffcf8a' });
+  text(ctx, '🧊 Drill the Aurora Fjord ice and fish the sonar depths', 640, 338, { size: 15, align: 'center', color: '#a8ecff' });
+  text(ctx, '👁 3-phase Legendary Shadows · 🔥 combo ×3 · ⚡ Feeding Rush · 🏆 Weigh-In', 640, 366, { size: 15, align: 'center', color: '#ffb3c0' });
+  text(ctx, 'Hold SPACE to charge a cast · tap SPACE on the bite · reel with care', 640, 402, { size: 15, align: 'center' });
   text(ctx, '▶ Press ENTER or click to start the day', 640, 452, { size: 20, weight: '800', color: '#7be495', align: 'center' });
-  text(ctx, 'B shop · L logbook · A aquarium · T trophy wall · H help · M mute', 640, 500, { size: 13, color: 'rgba(240,248,250,0.7)', align: 'center' });
+  text(ctx, 'B shop · C bench · V album · L logbook · A aquarium · T trophies · I drill · H help', 640, 500, { size: 13, color: 'rgba(240,248,250,0.7)', align: 'center' });
   void view;
 }
 
@@ -1190,11 +1464,17 @@ function drawHelp(ctx) {
     '⚡ The daily Feeding Rush: fast bites, big fish, double streak.',
     '🏆 Every fish adds kg to the daily Weigh-In vs 5 rivals.',
     '⛈ Weather fronts (storm/fog/golden) roll through and bend bites.',
+    '🌕 The Moon Dial cycles 8 phases: crews rotate dawn→night and',
+    '6 moon species hunt hardest on their favoured phase.',
+    '🔨 Landed fish drop parts — craft 3 lure tiers at the bench (C).',
+    '🃏 Every species is a card: complete the album (V) for 100%.',
+    '🧊 At the Aurora Fjord press I to drill, ↑↓ sets sonar depth;',
+    'casts landing on a sonar blip band bite 1.8x harder.',
     'Sell the creel at the shop (B), upgrade gear, unlock spots.',
     'Keys: 1-5 buy gear · Q/W/E/R/F travel · L logbook · A aquarium · T trophies',
     'P pause · M mute · H this help · Esc close panels',
   ];
-  lines.forEach((line, i) => text(ctx, line, 640, 192 + i * 28, { size: 14.5, align: 'center', weight: '500' }));
+  lines.forEach((line, i) => text(ctx, line, 640, 184 + i * 23.5, { size: 13.5, align: 'center', weight: '500' }));
 }
 
 function drawSummary(ctx, view) {
@@ -1203,8 +1483,9 @@ function drawSummary(ctx, view) {
   panel(ctx, 340, 220, 600, 320, 'rgba(10,24,32,0.92)');
   text(ctx, `🌇 Day ${s.day} complete`, 640, 268, { size: 28, weight: '900', color: '#ffd166', align: 'center' });
   text(ctx, `Earned $${s.earned} of $${s.goal} goal ${s.goalMet ? '✅' : ''}`, 640, 320, { size: 18, align: 'center' });
-  text(ctx, `Species known: ${s.speciesKnown}/42 · Money: $${s.money}`, 640, 356, { size: 16, align: 'center', color: '#bfe3ea' });
-  if (s.tourneyRank) text(ctx, `🏆 Weigh-In rank #${s.tourneyRank}${s.tourneyPrize ? ` · +$${s.tourneyPrize} prize!` : ''} · Boss wins: ${s.bossWins ?? 0} · Best streak: ${s.bestStreak ?? 0}`, 640, 388, { size: 15, align: 'center', color: '#ffb3c0' });
+  text(ctx, `Species known: ${s.speciesKnown}/48 · Money: $${s.money}`, 640, 356, { size: 16, align: 'center', color: '#bfe3ea' });
+  if (s.tourneyRank) text(ctx, `🏆 Weigh-In rank #${s.tourneyRank}${s.tourneyPrize ? ` · +$${s.tourneyPrize} prize!` : ''} · Boss wins: ${s.bossWins ?? 0} · Best streak: ${s.bestStreak ?? 0}`, 640, 386, { size: 15, align: 'center', color: '#ffb3c0' });
+  text(ctx, `🃏 Album ${s.albumPct ?? 0}% · 🌕 ${s.moonName ?? ''} · 🔨 ${s.partsTotal ?? 0} parts banked`, 640, 412, { size: 14, align: 'center', color: '#d8b8ff' });
   text(ctx, 'Press ENTER for the next day', 640, 430, { size: 18, weight: '800', color: '#7be495', align: 'center' });
 }
 
@@ -1232,6 +1513,7 @@ export function draw(ctx, view) {
   drawShore(ctx, view);
   drawWater(ctx, view);
   drawForeground(ctx, view);
+  drawIceHole(ctx, view);
   drawAnglerAndLine(ctx, view);
   drawLeapingFish(ctx, view);
   drawRushSparkles(ctx, view);
@@ -1247,16 +1529,20 @@ export function draw(ctx, view) {
   }
   drawHud(ctx, view);
   if (view.screen === 'play') {
+    drawMoonDial(ctx, view);
     drawMiniLeaderboard(ctx, view);
     drawOrders(ctx, view);
+    drawAlbumStrip(ctx, view);
+    drawSonar(ctx, view);
+    drawBenchStrip(ctx, view);
   }
   if (view.message) {
-    panel(ctx, 390, 76, 500, 40);
-    text(ctx, view.message, 640, 96, { size: 16, align: 'center', weight: '700' });
+    panel(ctx, 390, 168, 500, 40);
+    text(ctx, view.message, 640, 188, { size: 16, align: 'center', weight: '700' });
   }
   if (view.banner) {
-    panel(ctx, 340, 120, 600, 52, 'rgba(80,26,40,0.92)');
-    text(ctx, view.banner, 640, 146, { size: 20, align: 'center', weight: '900', color: '#ffd166' });
+    panel(ctx, 340, 168, 600, 52, 'rgba(80,26,40,0.92)');
+    text(ctx, view.banner, 640, 194, { size: 20, align: 'center', weight: '900', color: '#ffd166' });
   }
   if (view.fight) drawFightPanel(ctx, view);
   if (view.screen === 'caught') drawCatchCard(ctx, view);
@@ -1264,6 +1550,8 @@ export function draw(ctx, view) {
   if (view.screen === 'logbook') drawLogbook(ctx, view);
   if (view.screen === 'aquarium') drawAquarium(ctx, view);
   if (view.screen === 'trophy') drawTrophyWall(ctx, view);
+  if (view.screen === 'album') drawAlbum(ctx, view);
+  if (view.screen === 'craft') drawCraftBench(ctx, view);
   if (view.screen === 'help') drawHelp(ctx);
   if (view.screen === 'summary') drawSummary(ctx, view);
   if (view.screen === 'play' && !view.fight) {

@@ -1,9 +1,12 @@
-// The 42 species of Tide & Timber. Each fish carries its own body plan (drawn
+// The 48 species of Tide & Timber. Each fish carries its own body plan (drawn
 // procedurally by the renderer), its water habits (depth band, bite speed), its
 // fight profile (strength, stamina) and its market value. Rarity runs 1 (common)
 // to 5 (legendary); six species are legendary, and every legendary can appear
 // as a multi-phase "legendary shadow" boss during its daily shadow window. The
 // Aurora Fjord adds six cold-water species that feed under the northern lights.
+// v5 adds six moon-rotation species: each carries a `moon` affinity (the phase
+// index 0-7 it hunts under) and a `guild` (dawn/day/dusk/night rotation crew),
+// so the moon dial and the clock together reshuffle who is biting tonight.
 
 export const RARITY_NAMES = ['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary'];
 
@@ -53,6 +56,15 @@ export const SPECIES = [
   { id: 'moonlitcod', name: 'Moonlit Cod', rarity: 3, spots: ['fjord', 'pier'], depth: [1.6, 3.4], bite: 1.8, fight: 0.56, stamina: 48, weightKg: [0.9, 5.6], lengthCm: [34, 76], price: 118, body: { len: 1.08, hue: 225, belly: '#eef2f8', pattern: 'spots' }, tod: { dawn: 0.9, day: 0.6, dusk: 1.4, night: 1.9, rain: 1 } },
   { id: 'prismsalmon', name: 'Prism Salmon', rarity: 4, spots: ['fjord', 'river'], depth: [0.9, 2.2], bite: 2.2, fight: 0.82, stamina: 68, weightKg: [1.6, 8.4], lengthCm: [48, 102], price: 265, body: { len: 1.28, hue: 300, belly: '#f4e8f8', pattern: 'scales' }, tod: { dawn: 1.5, day: 0.8, dusk: 1.6, night: 1.8, rain: 1.2 } },
   { id: 'borealis', name: 'Borealis Serpent', rarity: 5, spots: ['fjord', 'lake'], depth: [2.0, 4.8], bite: 3.7, fight: 0.99, stamina: 165, weightKg: [8.0, 32.0], lengthCm: [110, 230], price: 920, body: { len: 1.62, hue: 168, belly: '#e6f8ee', pattern: 'scales' }, tod: { dawn: 0.7, day: 0.2, dusk: 1.5, night: 2.3, rain: 1 } },
+  // --- v5 moon-rotation species: moon = favoured phase index (0 New … 4 Full),
+  // guild = the day/night crew they rotate with. Night Owls surge under a full
+  // moon; Dawn Risers answer the waxing crescent; Dusk Hunters the waning gibbous.
+  { id: 'crescentdace', name: 'Crescent Dace', rarity: 1, spots: ['pond', 'river'], depth: [0.3, 1.1], bite: 0.8, fight: 0.16, stamina: 9, weightKg: [0.04, 0.32], lengthCm: [7, 19], price: 19, moon: 1, guild: 'dawn', body: { len: 0.7, hue: 52, belly: '#fbf3d2', pattern: 'stripes' }, tod: { dawn: 1.8, day: 0.9, dusk: 1.1, night: 0.5, rain: 1 } },
+  { id: 'moonperch', name: 'Moon Perch', rarity: 2, spots: ['lake', 'fjord'], depth: [0.8, 2.2], bite: 1.2, fight: 0.4, stamina: 24, weightKg: [0.25, 1.5], lengthCm: [18, 40], price: 64, moon: 4, guild: 'night', body: { len: 0.86, hue: 230, belly: '#eef2fb', pattern: 'spots' }, tod: { dawn: 0.8, day: 0.4, dusk: 1.4, night: 2.2, rain: 1 } },
+  { id: 'eclipseel', name: 'Eclipse Eel', rarity: 3, spots: ['river', 'pier', 'fjord'], depth: [1.6, 3.4], bite: 2.0, fight: 0.58, stamina: 46, weightKg: [0.5, 3.2], lengthCm: [45, 95], price: 132, moon: 0, guild: 'night', body: { len: 1.55, hue: 262, belly: '#e2dcf2', pattern: 'plain' }, tod: { dawn: 0.6, day: 0.3, dusk: 1.3, night: 2.4, rain: 1.2 } },
+  { id: 'gibbousgrouper', name: 'Gibbous Grouper', rarity: 3, spots: ['pier', 'lake'], depth: [1.8, 3.6], bite: 1.9, fight: 0.62, stamina: 54, weightKg: [1.0, 5.8], lengthCm: [32, 72], price: 124, moon: 5, guild: 'dusk', body: { len: 1.0, hue: 32, belly: '#f6ead2', pattern: 'patches' }, tod: { dawn: 0.9, day: 0.7, dusk: 2.0, night: 1.3, rain: 1 } },
+  { id: 'lunamackerel', name: 'Luna Mackerel', rarity: 2, spots: ['pier', 'fjord'], depth: [0.7, 2.0], bite: 0.95, fight: 0.5, stamina: 22, weightKg: [0.2, 1.2], lengthCm: [20, 40], price: 56, moon: 3, guild: 'dusk', body: { len: 1.05, hue: 205, belly: '#f0f6fb', pattern: 'scales' }, tod: { dawn: 1.0, day: 0.7, dusk: 1.8, night: 1.5, rain: 0.9 } },
+  { id: 'auroraghost', name: 'Aurora Ghostling', rarity: 4, spots: ['fjord'], depth: [1.4, 3.2], bite: 2.5, fight: 0.7, stamina: 64, weightKg: [0.8, 4.4], lengthCm: [30, 68], price: 295, moon: 4, guild: 'night', body: { len: 0.95, hue: 150, belly: '#eafcf2', pattern: 'plain' }, tod: { dawn: 0.5, day: 0.2, dusk: 1.4, night: 2.5, rain: 1 } },
 ];
 
 export const SPECIES_BY_ID = Object.fromEntries(SPECIES.map((s) => [s.id, s]));
@@ -67,9 +79,50 @@ export function speciesAtSpot(spotId) {
   return SPECIES.filter((s) => s.spots.includes(spotId));
 }
 
+// Day/night rotation crews. Every species belongs to the crew whose hours it
+// hunts hardest (derived from its tod table when no explicit guild is set), so
+// the HUD can announce "Night Owls are feeding" and the player can plan casts.
+export const GUILDS = {
+  dawn: { id: 'dawn', name: 'Dawn Risers', icon: '🌅' },
+  day: { id: 'day', name: 'Day Feeders', icon: '☀' },
+  dusk: { id: 'dusk', name: 'Dusk Hunters', icon: '🌇' },
+  night: { id: 'night', name: 'Night Owls', icon: '🦉' },
+};
+
+export function guildOf(species) {
+  if (species.guild) return species.guild;
+  const t = species.tod;
+  if (t.night >= 1.6) return 'night';
+  if (t.dusk >= 1.5 && t.dusk >= t.dawn) return 'dusk';
+  if (t.dawn >= 1.4) return 'dawn';
+  return 'day';
+}
+
+export function activeGuild(phase) {
+  return GUILDS[phase] ?? GUILDS.day;
+}
+
+// Moon multiplier: a species on its favoured phase hunts at 2.2x; its
+// neighbours (one phase away) at 1.4x; Night Owls also ride the illumination
+// itself, so a full moon lifts every night species even without an affinity.
+export function moonMultiplier(species, moon) {
+  if (!moon) return 1;
+  let mul = 1;
+  if (typeof species.moon === 'number') {
+    const dist = Math.min(Math.abs(species.moon - moon.index), 8 - Math.abs(species.moon - moon.index));
+    if (dist === 0) mul = 2.2;
+    else if (dist === 1) mul = 1.4;
+    else if (dist >= 3) mul = 0.6;
+  }
+  if (guildOf(species) === 'night') mul *= 0.75 + moon.illumination * 0.9;
+  return mul;
+}
+
 // Relative encounter weight: rarer fish are scarcer; time-of-day and weather
 // bend the table; deeper casts favour deep species. During a Feeding Rush the
-// big fish come up to feed: rarity 3+ weights nearly double.
+// big fish come up to feed: rarity 3+ weights nearly double. v5 bends it three
+// more ways: the moon phase favours its rotation species, a crafted lure lifts
+// rare weights, and an ice-hole sonar match (cast depth on a blip band) pays 1.8x.
 export function encounterWeight(species, ctx) {
   const rarityBase = [0, 100, 55, 26, 10, 3][species.rarity];
   const tod = species.tod[ctx.phase] ?? 1;
@@ -77,7 +130,10 @@ export function encounterWeight(species, ctx) {
   const depthMid = (species.depth[0] + species.depth[1]) / 2;
   const depthFit = Math.max(0.25, 1.35 - Math.abs(depthMid - ctx.castDepth) * 0.35);
   const rush = ctx.rush && species.rarity >= 3 ? 1.9 : 1;
-  return rarityBase * tod * rain * depthFit * rush;
+  const moon = moonMultiplier(species, ctx.moon);
+  const lure = ctx.lureRarity && species.rarity >= 3 ? ctx.lureRarity : 1;
+  const ice = ctx.iceMatch ? 1.8 : 1;
+  return rarityBase * tod * rain * depthFit * rush * moon * lure * ice;
 }
 
 // Legendary shadow bosses: each legendary has a home spot and a signature
@@ -102,8 +158,9 @@ export function rollFish(rng, spotId, ctx) {
   const sizeRoll = Math.pow(rng.float(), 1.6); // most fish are modest, trophies are rare
   const weightKg = species.weightKg[0] + sizeRoll * (species.weightKg[1] - species.weightKg[0]);
   const lengthCm = species.lengthCm[0] + sizeRoll * (species.lengthCm[1] - species.lengthCm[0]);
-  // shinies flash twice as often while the water is in a Feeding Rush
-  const shiny = rng.chance(ctx.rush ? 0.024 : 0.012);
+  // shinies flash twice as often while the water is in a Feeding Rush; a
+  // top-tier crafted lure (Aurora Prism) adds its own glint on top
+  const shiny = rng.chance((ctx.rush ? 0.024 : 0.012) + (ctx.lureShiny ?? 0));
   const trophy = sizeRoll > 0.92;
   return { speciesId: species.id, weightKg, lengthCm, shiny, trophy };
 }

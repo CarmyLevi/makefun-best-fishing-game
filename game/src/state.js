@@ -3,9 +3,9 @@
 // storage is an injected adapter (localStorage in the game, a Map in tests).
 
 import { Rng, hashSeed } from './rng.js';
-import { SPECIES, SPECIES_BY_ID, LEGENDARY_IDS, speciesAtSpot } from './fish-data.js';
-import { SPOTS } from './spots.js';
-import { dayGoal, questReward, comboMultiplier, tourneyCredit } from './economy.js';
+import { SPECIES, SPECIES_BY_ID, LEGENDARY_IDS, speciesAtSpot, guildOf, activeGuild } from './fish-data.js';
+import { SPOTS, SPOTS_BY_ID } from './spots.js';
+import { dayGoal, questReward, comboMultiplier, tourneyCredit, partsForCatch, CRAFT_BY_TIER, canCraft } from './economy.js';
 
 export const DAY_START_MIN = 6 * 60;
 export const DAY_END_MIN = 20 * 60;
@@ -63,6 +63,40 @@ export function skyAt(minute) {
   }
   const last = keys[keys.length - 1];
   return { top: last[1], horizon: last[2], dark: last[3] };
+}
+
+// --- Moon phase + day/night rotation (v5) -----------------------------------
+// An 8-phase moon cycle rides over the whole game: the phase advances one step
+// per day (seeded offset), its illumination lifts Night Owl species, and six
+// moon-affinity species hunt hardest on their own phase. The HUD moon dial
+// shows tonight's phase and which rotation crew is feeding right now.
+export const MOON_PHASES = [
+  { index: 0, name: 'New Moon', icon: '🌑', illumination: 0.04 },
+  { index: 1, name: 'Waxing Crescent', icon: '🌒', illumination: 0.22 },
+  { index: 2, name: 'First Quarter', icon: '🌓', illumination: 0.5 },
+  { index: 3, name: 'Waxing Gibbous', icon: '🌔', illumination: 0.78 },
+  { index: 4, name: 'Full Moon', icon: '🌕', illumination: 1 },
+  { index: 5, name: 'Waning Gibbous', icon: '🌖', illumination: 0.78 },
+  { index: 6, name: 'Last Quarter', icon: '🌗', illumination: 0.5 },
+  { index: 7, name: 'Waning Crescent', icon: '🌘', illumination: 0.22 },
+];
+
+export function moonPhaseForDay(seed, day) {
+  const offset = hashSeed(`moon:${seed}`) % 8;
+  return MOON_PHASES[(offset + day - 1) % 8];
+}
+
+export function moonForState(state) {
+  return state.moon ?? moonPhaseForDay(state.seed, state.day);
+}
+
+// Tonight's moon forecast: the affinity species on their favoured phase, for
+// the dial's "tonight: Moon Perch" line.
+export function moonForecast(state) {
+  const moon = moonForState(state);
+  const favoured = SPECIES.filter((s) => s.moon === moon.index && s.spots.some((sp) => state.unlockedSpots.includes(sp)));
+  const crew = activeGuild(phaseForMinute(state.minute));
+  return { moon, favoured, crew, nightBoost: Math.round((0.75 + moon.illumination * 0.9) * 100) / 100 };
 }
 
 export function clockLabel(minute) {
@@ -324,6 +358,12 @@ export function newGame(seed = 'tide-and-timber') {
     streak: 0,
     bestStreak: 0,
     perfectHooks: 0,
+    moon: null,
+    parts: { scale: 0, fin: 0, glow: 0, prism: 0 },
+    craftedLures: [],
+    equippedLure: 0,
+    ice: { drilled: false, holeDepth: 0, targetDepth: 2.4, holes: 0 },
+    albumNew: [],
   };
   startDay(state);
   return state;
@@ -337,6 +377,8 @@ export function startDay(state) {
   state.boss = bossWindowForDay(state.seed, state.day, state.unlockedSpots);
   state.tournament = tournamentForDay(state.seed, state.day);
   state.rush = rushForDay(state.seed, state.day);
+  state.moon = moonPhaseForDay(state.seed, state.day);
+  state.ice = { drilled: false, holeDepth: 0, targetDepth: state.ice?.targetDepth ?? 2.4, holes: 0 };
   state.streak = 0;
   state.tourneyKg = 0;
   state.tourneyBest = 0;
@@ -396,7 +438,133 @@ export function recordCatch(state, catchEntry) {
     state.bossWins = (state.bossWins ?? 0) + 1;
     keepInAquarium(state, catchEntry.speciesId);
   }
-  return { isRecord, isNew: book.count === 1, wasBoss, streak: state.streak, comboMult: catchEntry.comboMult, inRush: !!rush };
+  // v5: every landed fish drops crafting parts, and a first-ever species
+  // earns a NEW stamp in the fish-card album until the player views it.
+  const parts = partsForCatch(catchEntry);
+  state.parts = state.parts ?? { scale: 0, fin: 0, glow: 0, prism: 0 };
+  for (const id of Object.keys(parts)) state.parts[id] = (state.parts[id] ?? 0) + parts[id];
+  catchEntry.parts = parts;
+  if (book.count === 1) {
+    state.albumNew = state.albumNew ?? [];
+    if (!state.albumNew.includes(catchEntry.speciesId)) state.albumNew.push(catchEntry.speciesId);
+  }
+  return { isRecord, isNew: book.count === 1, wasBoss, streak: state.streak, comboMult: catchEntry.comboMult, inRush: !!rush, parts };
+}
+
+// --- Tackle crafting bench (v5) ---------------------------------------------
+export function craftLure(state, tier) {
+  const lure = CRAFT_BY_TIER[tier];
+  if (!lure) return false;
+  state.craftedLures = state.craftedLures ?? [];
+  if (state.craftedLures.includes(tier)) return false;
+  state.parts = state.parts ?? { scale: 0, fin: 0, glow: 0, prism: 0 };
+  if (!canCraft(state.parts, tier)) return false;
+  for (const [id, n] of Object.entries(lure.cost)) state.parts[id] -= n;
+  state.craftedLures.push(tier);
+  state.equippedLure = tier;
+  return true;
+}
+
+export function equipLure(state, tier) {
+  if (tier === 0) { state.equippedLure = 0; return true; }
+  if (!(state.craftedLures ?? []).includes(tier)) return false;
+  state.equippedLure = tier;
+  return true;
+}
+
+export function partsSummary(state) {
+  const p = state.parts ?? { scale: 0, fin: 0, glow: 0, prism: 0 };
+  return { ...p, total: (p.scale ?? 0) + (p.fin ?? 0) + (p.glow ?? 0) + (p.prism ?? 0) };
+}
+
+// --- Fish-card album (v5) ----------------------------------------------------
+// The album turns the logbook into a collectible card set: every species is a
+// card with a rarity frame, shiny/trophy stars and a NEW stamp, and the album
+// tracks completion overall and per rarity tier.
+export const RARITY_FRAMES = ['#9aa7b1', '#5fbf77', '#4aa8e0', '#b07fe8', '#ffd166'];
+
+export function albumStats(state) {
+  const byRarity = [1, 2, 3, 4, 5].map((r) => {
+    const total = SPECIES.filter((s) => s.rarity === r).length;
+    const known = SPECIES.filter((s) => s.rarity === r && state.logbook[s.id]).length;
+    return { rarity: r, known, total, pct: total ? Math.round((known / total) * 100) : 0 };
+  });
+  const known = Object.keys(state.logbook).length;
+  const shinies = Object.values(state.logbook).reduce((n, e) => n + (e.shiny ?? 0), 0);
+  const cards = SPECIES.map((s) => ({
+    species: s,
+    entry: state.logbook[s.id] ?? null,
+    frame: RARITY_FRAMES[s.rarity - 1],
+    isNew: (state.albumNew ?? []).includes(s.id),
+    guild: guildOf(s),
+  }));
+  return {
+    known,
+    total: SPECIES.length,
+    pct: Math.round((known / SPECIES.length) * 100),
+    byRarity,
+    shinies,
+    newCount: (state.albumNew ?? []).length,
+    cards,
+  };
+}
+
+export function viewAlbum(state) {
+  state.albumNew = [];
+  return albumStats(state);
+}
+
+// --- Ice fishing at the Aurora Fjord (v5) ------------------------------------
+// At the fjord the angler drills a hole through the ice sheet, then fishes
+// vertically: the sonar readout shows depth bands with fish blips, and the
+// player sets a target depth. A cast whose depth lands on a blip band gets
+// the ice-match encounter bonus — depth choice becomes the skill.
+export function drillIceHole(state) {
+  if (state.spotId !== 'fjord') return false;
+  const spot = SPOTS_BY_ID.fjord;
+  const rng = new Rng(hashSeed(`ice:${state.seed}:${state.day}:${(state.ice?.holes ?? 0) + 1}`));
+  state.ice = state.ice ?? { drilled: false, holeDepth: 0, targetDepth: 2.4, holes: 0 };
+  state.ice.drilled = true;
+  state.ice.holes += 1;
+  state.ice.holeDepth = Math.round(rng.range(spot.depthRange[0] + 0.6, spot.depthRange[1]) * 10) / 10;
+  return true;
+}
+
+export function setIceDepth(state, depth) {
+  const spot = SPOTS_BY_ID[state.spotId] ?? SPOTS_BY_ID.fjord;
+  const clamped = Math.min(spot.depthRange[1], Math.max(spot.depthRange[0], depth));
+  state.ice = state.ice ?? { drilled: false, holeDepth: 0, targetDepth: 2.4, holes: 0 };
+  state.ice.targetDepth = Math.round(clamped * 10) / 10;
+  return state.ice.targetDepth;
+}
+
+// Sonar bands: five depth rows; each row's blips are the fjord species whose
+// depth band covers that row, sized by how strongly they feed right now.
+export function sonarBands(state) {
+  const spot = SPOTS_BY_ID[state.spotId];
+  if (!spot) return [];
+  const [lo, hi] = spot.depthRange;
+  const rows = 5;
+  const pool = speciesAtSpot(state.spotId);
+  const moon = moonForState(state);
+  return Array.from({ length: rows }, (_, i) => {
+    const depth = Math.round((lo + ((hi - lo) * (i + 0.5)) / rows) * 10) / 10;
+    const blips = pool
+      .filter((s) => depth >= s.depth[0] && depth <= s.depth[1])
+      .map((s) => ({ speciesId: s.id, strength: Math.round((s.tod[phaseForMinute(state.minute)] ?? 1) * (s.moon === moon.index ? 1.6 : 1) * 100) / 100 }))
+      .sort((a, b) => b.strength - a.strength)
+      .slice(0, 3);
+    return { depth, blips, active: Math.abs(depth - (state.ice?.targetDepth ?? -99)) <= (hi - lo) / rows / 2 + 0.01 };
+  });
+}
+
+export function iceMatchFor(state, castDepth) {
+  if (state.spotId !== 'fjord' || !state.ice?.drilled) return false;
+  // The match is about YOUR chosen depth: the cast must land on the sonar
+  // target band, and that band must actually hold fish right now.
+  if (Math.abs(castDepth - state.ice.targetDepth) > 0.45) return false;
+  const active = sonarBands(state).find((b) => b.active);
+  return !!active && active.blips.length > 0;
 }
 
 export function claimQuest(state, questId) {
@@ -450,7 +618,7 @@ export function daySummary(state) {
 export function endDay(state) {
   const tourney = settleTournament(state);
   if (tourney.won) state.tourneyWins = (state.tourneyWins ?? 0) + 1;
-  const summary = { ...daySummary(state), tourneyRank: tourney.rank, tourneyPrize: tourney.prizePaid, bossWins: state.bossWins ?? 0, bestStreak: state.bestStreak ?? 0, perfectHooks: state.perfectHooks ?? 0 };
+  const summary = { ...daySummary(state), tourneyRank: tourney.rank, tourneyPrize: tourney.prizePaid, bossWins: state.bossWins ?? 0, bestStreak: state.bestStreak ?? 0, perfectHooks: state.perfectHooks ?? 0, albumPct: albumStats(state).pct, moonName: moonForState(state).name, partsTotal: partsSummary(state).total };
   state.bestDay = Math.max(state.bestDay, state.earnedToday);
   state.day += 1;
   state.caught = 0;
@@ -480,6 +648,13 @@ export function deserialize(text) {
   parsed.streak = parsed.streak ?? 0;
   parsed.bestStreak = parsed.bestStreak ?? 0;
   parsed.perfectHooks = parsed.perfectHooks ?? 0;
+  // v5 fields: moon cycle, crafting parts/lures, ice hole, album NEW stamps.
+  parsed.moon = parsed.moon ?? moonPhaseForDay(parsed.seed, parsed.day);
+  parsed.parts = parsed.parts ?? { scale: 0, fin: 0, glow: 0, prism: 0 };
+  parsed.craftedLures = parsed.craftedLures ?? [];
+  parsed.equippedLure = parsed.equippedLure ?? 0;
+  parsed.ice = parsed.ice ?? { drilled: false, holeDepth: 0, targetDepth: 2.4, holes: 0 };
+  parsed.albumNew = parsed.albumNew ?? [];
   return parsed;
 }
 

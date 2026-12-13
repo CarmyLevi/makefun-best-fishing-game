@@ -1,6 +1,9 @@
-// Money and gear. Five gear lines, four tiers each; every tier is a real,
-// measurable improvement the minigame reads (cast reach, bite rate, tension
-// tolerance, reel speed, creel capacity).
+// Money, gear and tackle crafting. Five gear lines, four tiers each; every
+// tier is a real, measurable improvement the minigame reads (cast reach, bite
+// rate, tension tolerance, reel speed, creel capacity). v5 adds the crafting
+// bench: landed fish drop parts (scales, fins, glow glands, prism shards) and
+// three craftable lure tiers turn those parts into bite speed, rarity bias and
+// shiny glint that stack on top of the bought gear.
 
 import { SPECIES_BY_ID } from './fish-data.js';
 
@@ -136,6 +139,65 @@ export function questReward(quest) {
 // weight, so a hot streak climbs the leaderboard faster than raw kilos do.
 export function tourneyCredit(catchEntry, streak) {
   return catchEntry.weightKg * (1 + comboTier(streak) * 0.1);
+}
+
+// --- Tackle crafting (v5) ---------------------------------------------------
+// Fish parts: every landed fish yields parts by rarity. Commons give scales,
+// mid fish fins, epics glow glands, legendaries prism shards. The bench turns
+// parts into three lure tiers; each tier is a permanent craft, one equipped
+// at a time, and its bonuses multiply the bought gear in gearStatsWithLure.
+export const PART_TYPES = [
+  { id: 'scale', name: 'Scales', icon: '🐚' },
+  { id: 'fin', name: 'Fins', icon: '🪶' },
+  { id: 'glow', name: 'Glow Glands', icon: '✨' },
+  { id: 'prism', name: 'Prism Shards', icon: '🔷' },
+];
+
+export function partsForCatch(catchEntry) {
+  const sp = SPECIES_BY_ID[catchEntry.speciesId];
+  const parts = { scale: 1 + (sp.rarity >= 2 ? 1 : 0), fin: 0, glow: 0, prism: 0 };
+  if (sp.rarity >= 2) parts.fin = 1;
+  if (sp.rarity >= 3) parts.fin += 1;
+  if (sp.rarity >= 4) parts.glow = 1;
+  if (sp.rarity >= 5) parts.prism = 1;
+  if (catchEntry.shiny) parts.glow += 1;
+  if (catchEntry.trophy) parts.scale += 1;
+  if (catchEntry.boss) parts.prism += 1;
+  return parts;
+}
+
+export const CRAFT_LURES = [
+  { tier: 1, id: 'featherjig', name: 'Feather Jig', icon: '🪶', cost: { scale: 6, fin: 2 }, biteRate: 1.2, rarityBias: 1.08, shinyBonus: 0, blurb: 'Hand-tied jig. Bites 20% faster.' },
+  { tier: 2, id: 'glowspoon', name: 'Glow Spoon', icon: '🥄', cost: { scale: 8, fin: 6, glow: 2 }, biteRate: 1.38, rarityBias: 1.28, shinyBonus: 0.006, blurb: 'Glows at night. Rare fish rise, shinies glint.' },
+  { tier: 3, id: 'auroraprism', name: 'Aurora Prism', icon: '🌌', cost: { fin: 8, glow: 5, prism: 2 }, biteRate: 1.6, rarityBias: 1.55, shinyBonus: 0.014, blurb: 'Prism-cut legend lure. The water cannot resist it.' },
+];
+
+export const CRAFT_BY_TIER = Object.fromEntries(CRAFT_LURES.map((l) => [l.tier, l]));
+
+export function canCraft(parts, tier) {
+  const lure = CRAFT_BY_TIER[tier];
+  if (!lure) return false;
+  return Object.entries(lure.cost).every(([id, n]) => (parts[id] ?? 0) >= n);
+}
+
+export function craftCostLabel(tier) {
+  const lure = CRAFT_BY_TIER[tier];
+  return Object.entries(lure.cost).map(([id, n]) => `${n} ${PART_TYPES.find((p) => p.id === id).name}`).join(' + ');
+}
+
+// Effective stats with the equipped crafted lure stacked on bought gear.
+export function gearStatsWithLure(gear, equippedTier) {
+  const stats = gearStats(gear);
+  const lure = equippedTier ? CRAFT_BY_TIER[equippedTier] : null;
+  if (!lure) return { ...stats, lureRarity: 1, lureShiny: 0, lureName: 'No crafted lure' };
+  return {
+    ...stats,
+    biteRate: stats.biteRate * lure.biteRate,
+    rarityBias: stats.rarityBias * lure.rarityBias,
+    lureRarity: lure.rarityBias,
+    lureShiny: lure.shinyBonus,
+    lureName: lure.name,
+  };
 }
 
 // One-line gear summary for HUDs and test output, e.g. "Rod 2 · Lure 1".

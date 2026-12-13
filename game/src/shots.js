@@ -1,18 +1,19 @@
 // Screenshot scenes. When the page opens with ?shot=<name>, the game boots
 // straight into a staged, deterministic moment so the four entry screenshots
-// are real renders of the game's own code. The cover sells the SYSTEMS, not
-// just the scenery: a night Aurora Fjord boss breach with the combo pill,
-// the Feeding Rush countdown, the live Weigh-In leaderboard and the 3-phase
-// boss panel all readable at a glance. Then a storm-front enraged phase-3
-// fight, the trophy wall with a rival's speech bubble, and a combo-boosted
-// legendary catch card. Ambient motion uses a fixed clock in shot mode.
+// are real renders of the game's own code. The v5 cover sells the SYSTEMS,
+// not just the scenery: a full-moon Aurora Fjord boss breach with the moon
+// dial, ice sonar, crafting bench strip, fish-card album strip, combo pill,
+// Feeding Rush countdown, live Weigh-In leaderboard and 3-phase boss panel
+// all readable at a glance. Then a storm-front enraged phase-3 fight, the
+// 48-card album with rarity frames, and the crafting bench with a Tier-3
+// lure ready to craft. Ambient motion uses a fixed clock in shot mode.
 
 import { Rng } from './rng.js';
 import { SPECIES_BY_ID } from './fish-data.js';
 import { SPOTS_BY_ID } from './spots.js';
 import { newBossFight } from './minigame.js';
 import { gearStats } from './economy.js';
-import { recordCatch, keepInAquarium, tournamentForDay } from './state.js';
+import { recordCatch, keepInAquarium, tournamentForDay, MOON_PHASES } from './state.js';
 
 export function shotFromUrl(search) {
   const params = new URLSearchParams(search);
@@ -50,6 +51,18 @@ function stageState(state) {
     { speciesId: 'borealis', weightKg: 24.5, lengthCm: 196, shiny: true, trophy: true, boss: true },
     { speciesId: 'arowana', weightKg: 2.8, lengthCm: 66, shiny: false, trophy: true },
     { speciesId: 'walleye', weightKg: 3.1, lengthCm: 58, shiny: false, trophy: false },
+    { speciesId: 'crescentdace', weightKg: 0.24, lengthCm: 16, shiny: false, trophy: false },
+    { speciesId: 'moonperch', weightKg: 1.2, lengthCm: 34, shiny: true, trophy: false },
+    { speciesId: 'eclipseel', weightKg: 2.6, lengthCm: 82, shiny: false, trophy: true },
+    { speciesId: 'gibbousgrouper', weightKg: 4.8, lengthCm: 64, shiny: false, trophy: false },
+    { speciesId: 'lunamackerel', weightKg: 0.9, lengthCm: 34, shiny: false, trophy: false },
+    { speciesId: 'auroraghost', weightKg: 3.6, lengthCm: 58, shiny: true, trophy: true },
+    { speciesId: 'smelt', weightKg: 0.18, lengthCm: 14, shiny: false, trophy: false },
+    { speciesId: 'bass', weightKg: 2.6, lengthCm: 48, shiny: false, trophy: false },
+    { speciesId: 'trout', weightKg: 1.1, lengthCm: 34, shiny: false, trophy: false },
+    { speciesId: 'salmon', weightKg: 5.4, lengthCm: 82, shiny: false, trophy: true },
+    { speciesId: 'tuna', weightKg: 8.8, lengthCm: 104, shiny: false, trophy: false },
+    { speciesId: 'angler', weightKg: 4.2, lengthCm: 58, shiny: false, trophy: false },
   ];
   for (const c of staged) recordCatch(state, c);
   // the staged legendaries live in the logbook/aquarium, not today's creel;
@@ -66,6 +79,15 @@ function stageState(state) {
   state.tourneyBest = 7.6;
   state.bossWins = 3;
   for (const id of ['koi', 'arowana', 'prismsalmon', 'glacierpike', 'moonlitcod', 'borealis']) keepInAquarium(state, id);
+  // v5 staging: full moon overhead, a drilled ice hole on the sonar, a
+  // Tier-2 Glow Spoon equipped with the Tier-3 Aurora Prism ready to craft,
+  // and fresh NEW stamps on tonight's moon species in the album
+  state.moon = MOON_PHASES[4];
+  state.ice = { drilled: true, holeDepth: 4.2, targetDepth: 2.6, holes: 1 };
+  state.parts = { scale: 16, fin: 11, glow: 5, prism: 2 };
+  state.craftedLures = [1, 2];
+  state.equippedLure = 2;
+  state.albumNew = ['moonperch', 'auroraghost', 'eclipseel'];
   void rng;
   return state;
 }
@@ -81,9 +103,10 @@ export function applyShot(view, shot) {
     { species: SPECIES_BY_ID.smelt, x: 520, y: 660, size: 40, flip: false },
   ];
   if (shot === 'cover') {
-    // The systems cover: night at the Aurora Fjord, the Borealis Serpent
-    // breaching huge under the northern lights, line taut to its mouth,
-    // combo pill + rush countdown + live leaderboard + boss panel on screen.
+    // The systems cover: full-moon night at the Aurora Fjord, the Borealis
+    // Serpent breaching huge under the northern lights, line taut to its
+    // mouth — moon dial, ice sonar, bench strip, album strip, combo pill,
+    // rush countdown, live leaderboard and boss panel all on screen.
     view.screen = 'play';
     view.bobber = { x: 745, y: 528 };
     const fight = newBossFight({ speciesId: 'borealis', weightKg: 24.5, lengthCm: 196, shiny: false, trophy: true, boss: true }, gearStats(state.gear));
@@ -121,6 +144,13 @@ export function applyShot(view, shot) {
     view.banner = '🔥 ENRAGED — FINISH IT NOW!';
   } else if (shot === 'trophy') {
     view.screen = 'trophy';
+  } else if (shot === 'album') {
+    // The 48-card album: rarity frames, NEW stamps on tonight's moon
+    // species, per-rarity completion bars.
+    view.screen = 'album';
+  } else if (shot === 'craft') {
+    // The crafting bench: parts wallet full, Tier-3 Aurora Prism ready.
+    view.screen = 'craft';
   } else if (shot === 'aquarium') {
     view.screen = 'aquarium';
   } else if (shot === 'catch') {
@@ -128,7 +158,7 @@ export function applyShot(view, shot) {
     view.screen = 'caught';
     view.bobber = { x: 700, y: 520 };
     view.leap = { speciesId: 'borealis', x: 478, y: 452, size: 150, flip: false, shiny: true };
-    const fish = { speciesId: 'borealis', weightKg: 24.5, lengthCm: 196, shiny: true, trophy: true, boss: true, comboMult: 3, streak: 12 };
+    const fish = { speciesId: 'borealis', weightKg: 24.5, lengthCm: 196, shiny: true, trophy: true, boss: true, comboMult: 3, streak: 12, parts: { scale: 3, fin: 2, glow: 2, prism: 2 } };
     view.lastCatch = { fish, isRecord: true, isNew: true, wasBoss: true, streak: 12, comboMult: 3 };
     state.streak = 12;
     state.bestStreak = 12;
