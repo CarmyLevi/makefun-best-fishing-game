@@ -1,7 +1,8 @@
-// The 28 species of Tide & Timber. Each fish carries its own body plan (drawn
+// The 36 species of Tide & Timber. Each fish carries its own body plan (drawn
 // procedurally by the renderer), its water habits (depth band, bite speed), its
 // fight profile (strength, stamina) and its market value. Rarity runs 1 (common)
-// to 5 (legendary); three species are legendary.
+// to 5 (legendary); five species are legendary, and every legendary can appear
+// as a multi-phase "legendary shadow" boss during its daily shadow window.
 
 export const RARITY_NAMES = ['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary'];
 
@@ -37,6 +38,14 @@ export const SPECIES = [
   { id: 'heronking', name: 'Heron King Salmon', rarity: 5, spots: ['river'], depth: [1.0, 2.2], bite: 3.2, fight: 0.92, stamina: 95, weightKg: [4.0, 14.0], lengthCm: [70, 130], price: 520, body: { len: 1.35, hue: 340, belly: '#fdeee8', pattern: 'patches' }, tod: { dawn: 2.0, day: 0.7, dusk: 1.2, night: 0.2, rain: 1.5 } },
   { id: 'ghostcarp', name: 'Mirror Ghost Carp', rarity: 5, spots: ['pond', 'lake'], depth: [1.6, 3.2], bite: 3.4, fight: 0.8, stamina: 110, weightKg: [3.0, 12.0], lengthCm: [55, 110], price: 560, body: { len: 1.15, hue: 190, belly: '#f2f8fa', pattern: 'scales' }, tod: { dawn: 1.2, day: 0.5, dusk: 1.6, night: 1.9, rain: 1.1 } },
   { id: 'goldmarlin', name: 'Golden Marlin', rarity: 5, spots: ['pier'], depth: [1.4, 3.0], bite: 3.0, fight: 0.97, stamina: 100, weightKg: [5.0, 20.0], lengthCm: [90, 180], price: 640, body: { len: 1.6, hue: 45, belly: '#fdf6da', pattern: 'plain' }, tod: { dawn: 1.8, day: 1.2, dusk: 1.6, night: 0.3, rain: 0.6 } },
+  { id: 'dace', name: 'Dusk Dace', rarity: 1, spots: ['pond', 'river'], depth: [0.3, 1.0], bite: 0.8, fight: 0.14, stamina: 9, weightKg: [0.04, 0.35], lengthCm: [7, 20], price: 17, body: { len: 0.7, hue: 25, belly: '#f8ead0', pattern: 'plain' }, tod: { dawn: 1.1, day: 0.9, dusk: 1.7, night: 0.7, rain: 1 } },
+  { id: 'sunfish', name: 'Ember Sunfish', rarity: 2, spots: ['pond', 'lake'], depth: [0.5, 1.6], bite: 1.0, fight: 0.32, stamina: 18, weightKg: [0.15, 0.9], lengthCm: [12, 30], price: 52, body: { len: 0.72, hue: 18, belly: '#fde8c8', pattern: 'spots' }, tod: { dawn: 1.4, day: 1.2, dusk: 1.6, night: 0.3, rain: 0.8 } },
+  { id: 'skimmer', name: 'Silver Skimmer', rarity: 2, spots: ['river', 'pier'], depth: [0.4, 1.4], bite: 0.85, fight: 0.46, stamina: 19, weightKg: [0.12, 0.8], lengthCm: [16, 36], price: 58, body: { len: 1.15, hue: 195, belly: '#f2f8fc', pattern: 'plain' }, tod: { dawn: 1.5, day: 1.1, dusk: 1.4, night: 0.4, rain: 0.9 } },
+  { id: 'walleye', name: 'Lantern Walleye', rarity: 3, spots: ['lake'], depth: [1.4, 3.0], bite: 1.7, fight: 0.57, stamina: 44, weightKg: [0.7, 4.6], lengthCm: [32, 72], price: 96, body: { len: 1.18, hue: 55, belly: '#f6ecd2', pattern: 'stripes' }, tod: { dawn: 1.2, day: 0.6, dusk: 1.8, night: 1.6, rain: 1 } },
+  { id: 'grouper', name: 'Reef Grouper', rarity: 3, spots: ['pier'], depth: [1.8, 3.8], bite: 2.0, fight: 0.64, stamina: 50, weightKg: [0.9, 5.2], lengthCm: [30, 68], price: 110, body: { len: 0.98, hue: 150, belly: '#e2f0e2', pattern: 'patches' }, tod: { dawn: 1.2, day: 1, dusk: 1.3, night: 0.7, rain: 0.9 } },
+  { id: 'arowana', name: 'Jade Arowana', rarity: 4, spots: ['pond', 'lake'], depth: [0.7, 1.9], bite: 2.5, fight: 0.66, stamina: 48, weightKg: [0.6, 3.6], lengthCm: [35, 80], price: 310, body: { len: 1.35, hue: 140, belly: '#eaf6e2', pattern: 'scales' }, tod: { dawn: 1.5, day: 0.9, dusk: 1.6, night: 0.5, rain: 0.8 } },
+  { id: 'stormking', name: 'Storm King Sturgeon', rarity: 5, spots: ['lake', 'river'], depth: [2.0, 4.4], bite: 3.5, fight: 0.95, stamina: 130, weightKg: [6.0, 24.0], lengthCm: [90, 190], price: 720, body: { len: 1.5, hue: 230, belly: '#e8eef8', pattern: 'scales' }, tod: { dawn: 1.3, day: 0.6, dusk: 1.5, night: 1.3, rain: 2.0 } },
+  { id: 'leviathan', name: 'Lantern Leviathan', rarity: 5, spots: ['pier', 'lake'], depth: [2.2, 4.6], bite: 3.6, fight: 0.99, stamina: 145, weightKg: [7.0, 28.0], lengthCm: [100, 210], price: 800, body: { len: 1.55, hue: 285, belly: '#f0e6f8', pattern: 'spots' }, tod: { dawn: 0.8, day: 0.3, dusk: 1.7, night: 2.1, rain: 1.2 } },
 ];
 
 export const SPECIES_BY_ID = Object.fromEntries(SPECIES.map((s) => [s.id, s]));
@@ -60,6 +69,21 @@ export function encounterWeight(species, ctx) {
   const depthMid = (species.depth[0] + species.depth[1]) / 2;
   const depthFit = Math.max(0.25, 1.35 - Math.abs(depthMid - ctx.castDepth) * 0.35);
   return rarityBase * tod * rain * depthFit;
+}
+
+// Legendary shadow bosses: each legendary has a home spot and a signature
+// shadow window flavour. The state module schedules the daily window; the
+// minigame turns a hooked legendary inside its window into a 3-phase boss.
+export const BOSS_LORE = {
+  heronking: 'The Heron King runs the dawn current, crown flashing red.',
+  ghostcarp: 'A pale mirror slides under the moonlit dock, bigger than the boat.',
+  goldmarlin: 'A spear of sunset gold breaches beyond the pier lanterns.',
+  stormking: 'Thunder walks the lake bottom. The Storm King is feeding.',
+  leviathan: 'A lantern the size of a barrel drifts up from the black water.',
+};
+
+export function isLegendary(speciesId) {
+  return LEGENDARY_IDS.includes(speciesId);
 }
 
 export function rollFish(rng, spotId, ctx) {

@@ -14,8 +14,38 @@ export function castArc(power01, reach) {
 
 export function biteDelay(rng, species, stats, weather) {
   const base = 2.2 * species.bite;
-  const weatherMul = weather === 'rain' ? 0.85 : weather === 'golden' ? 0.8 : 1;
+  const weatherMul = weather === 'rain' ? 0.85 : weather === 'golden' ? 0.8 : weather === 'storm' ? 0.75 : weather === 'fog' ? 1.15 : 1;
   return Math.max(0.8, (base / stats.biteRate) * weatherMul * rng.range(0.6, 1.5));
+}
+
+// Boss fights: a legendary hooked inside its shadow window fights in 3 phases.
+// Phase 1 "Circling" is a normal fight. At 66% stamina it enters phase 2
+// "Fury" (faster, longer surges, distance kickback). At 33% it enters phase 3
+// "Last Stand" (double surges, stamina regen while you rest, tighter slack).
+export const BOSS_PHASES = [
+  { name: 'Circling', surgeMul: 1, kickback: 0 },
+  { name: 'Fury', surgeMul: 1.35, kickback: 6 },
+  { name: 'Last Stand', surgeMul: 1.7, kickback: 9 },
+];
+
+export function newBossFight(fish, stats) {
+  const fight = newFight(fish, stats);
+  fight.boss = true;
+  fight.phase = 1;
+  fight.maxPhases = 3;
+  fight.phaseChanged = false;
+  fight.stamina = fight.maxStamina * 1.6;
+  fight.maxStamina = fight.stamina;
+  fight.distance += 8;
+  return fight;
+}
+
+export function bossPhaseFor(fight) {
+  if (!fight.boss) return 1;
+  const frac = fight.stamina / fight.maxStamina;
+  if (frac <= 0.33) return 3;
+  if (frac <= 0.66) return 2;
+  return 1;
 }
 
 export function newFight(fish, stats) {
@@ -34,6 +64,10 @@ export function newFight(fish, stats) {
     state: 'fighting',
     perfectHook: false,
     elapsed: 0,
+    boss: false,
+    phase: 1,
+    maxPhases: 1,
+    phaseChanged: false,
   };
 }
 
@@ -53,13 +87,26 @@ export function stepFight(fight, dt, reeling, stats, rng) {
   fight.elapsed += dt;
   const strength = fight.species.fight * (0.7 + fight.fish.weightKg / Math.max(1, fight.species.weightKg[1]) * 0.6);
 
+  fight.phaseChanged = false;
+  if (fight.boss) {
+    const nextPhase = bossPhaseFor(fight);
+    if (nextPhase > fight.phase) {
+      fight.phase = nextPhase;
+      fight.phaseChanged = true;
+      fight.distance += BOSS_PHASES[nextPhase - 1].kickback;
+      fight.surging = true;
+      fight.surgeTimer = 1.1;
+    }
+  }
+  const surgeMul = fight.boss ? BOSS_PHASES[fight.phase - 1].surgeMul : 1;
+
   fight.surgeTimer -= dt;
   if (fight.surgeTimer <= 0) {
     fight.surging = !fight.surging;
-    fight.surgeTimer = fight.surging ? rng.range(0.7, 1.4) : rng.range(1.2, 2.4);
+    fight.surgeTimer = fight.surging ? rng.range(0.7, 1.4) * surgeMul : rng.range(1.2, 2.4) / surgeMul;
   }
 
-  const pull = strength * (fight.surging ? 1.5 : 0.75);
+  const pull = strength * (fight.surging ? 1.5 * surgeMul : 0.75);
   if (reeling) {
     fight.tension += (0.55 + pull * 0.5) * dt;
     fight.distance -= (3.2 * stats.reelSpeed - pull * 1.6) * dt;
@@ -68,8 +115,10 @@ export function stepFight(fight, dt, reeling, stats, rng) {
   } else {
     fight.tension -= 0.85 * dt;
     fight.distance += pull * 2.4 * dt;
-    fight.stamina += 1.1 * dt;
-    if (fight.tension < 0.16) fight.slackTimer += dt;
+    // Bosses recover faster in later phases: resting is never free.
+    fight.stamina += (fight.boss && fight.phase === 3 ? 2.4 : 1.1) * dt;
+    const slackLimit = fight.boss && fight.phase === 3 ? 0.22 : 0.16;
+    if (fight.tension < slackLimit) fight.slackTimer += dt;
     else fight.slackTimer = 0;
   }
   fight.tension = Math.max(0, Math.min(1.25, fight.tension));
@@ -98,6 +147,19 @@ export function simulateFight(fish, stats, rng, policy) {
     guard += 1;
   }
   return fight.state;
+}
+
+export function simulateBossFight(fish, stats, rng, policy) {
+  const fight = newBossFight(fish, stats);
+  applyHook(fight, 0.3);
+  let guard = 0;
+  let maxPhase = 1;
+  while (fight.state === 'fighting' && guard < 60 * 240) {
+    stepFight(fight, 1 / 60, policy(fight), stats, rng);
+    maxPhase = Math.max(maxPhase, fight.phase);
+    guard += 1;
+  }
+  return { state: fight.state, maxPhase, elapsed: fight.elapsed };
 }
 
 export const smartPolicy = (fight) => fight.tension < 0.72 && !fight.surging;

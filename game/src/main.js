@@ -9,8 +9,9 @@ import { gearStats, nextTierCost, fishPrice } from './economy.js';
 import {
   newGame, loadFrom, saveTo, advanceMinutes, recordCatch, claimQuest,
   sellCreel, buyGear, unlockSpot, endDay, phaseForMinute,
+  bossActive, effectiveWeather, keepInAquarium,
 } from './state.js';
-import { castArc, biteDelay, newFight, applyHook, stepFight, CAST_TIME_MIN } from './minigame.js';
+import { castArc, biteDelay, newFight, newBossFight, applyHook, stepFight, CAST_TIME_MIN, BOSS_PHASES } from './minigame.js';
 import { createInput } from './input.js';
 import { draw, W, H } from './render.js';
 import { SFX, setMuted, isMuted, startAmbience } from './audio.js';
@@ -43,7 +44,31 @@ const view = {
   hint: 'Hold SPACE to charge a cast',
   charging: false,
   power01: 0,
+  leap: null,
+  banner: null,
 };
+
+let leapTimer = 0;
+let bannerTimer = 0;
+
+function showBanner(msg, seconds = 2.4) {
+  view.banner = msg;
+  bannerTimer = seconds;
+}
+
+function startLeap(fish, big = false) {
+  if (!view.bobber) return;
+  view.leap = {
+    speciesId: fish.speciesId,
+    x: view.bobber.x + 30,
+    y: view.bobber.y - (big ? 74 : 46),
+    size: big ? 170 : 110,
+    flip: true,
+    shiny: fish.shiny,
+  };
+  leapTimer = big ? 1.15 : 0.8;
+  splash(view.bobber.x + 30, view.bobber.y + 8, big ? 30 : 16, '#ffe9a8');
+}
 
 let phase = 'idle'; // idle | charging | casting | waiting | bite | fight
 let phaseTimer = 0;
@@ -112,11 +137,25 @@ function landCast() {
   SFX.splash();
   const ctxFish = {
     phase: phaseForMinute(state.minute),
-    weather: state.weather,
+    weather: effectiveWeather(state),
     castDepth: cast.depth,
   };
   pendingFish = rollFish(rng, state.spotId, ctxFish);
-  biteAt = biteDelay(rng, SPECIES_BY_ID[pendingFish.speciesId], stats(), state.weather);
+  const boss = bossActive(state);
+  if (boss && rng.chance(0.6)) {
+    const sp = SPECIES_BY_ID[boss.speciesId];
+    const sizeRoll = 0.55 + rng.float() * 0.45;
+    pendingFish = {
+      speciesId: sp.id,
+      weightKg: sp.weightKg[0] + sizeRoll * (sp.weightKg[1] - sp.weightKg[0]),
+      lengthCm: sp.lengthCm[0] + sizeRoll * (sp.lengthCm[1] - sp.lengthCm[0]),
+      shiny: rng.chance(0.06),
+      trophy: sizeRoll > 0.92,
+      boss: true,
+    };
+    showBanner(`👁 THE SHADOW STIRS — ${sp.name.toUpperCase()}!`);
+  }
+  biteAt = biteDelay(rng, SPECIES_BY_ID[pendingFish.speciesId], stats(), effectiveWeather(state));
   phase = 'waiting';
   phaseTimer = 0;
   say(`Cast ${Math.round(cast.depth * 7)}m · depth ${cast.depth.toFixed(1)}m`);
@@ -125,11 +164,17 @@ function landCast() {
 
 function hookFish() {
   const reaction = phaseTimer;
-  view.fight = newFight(pendingFish, stats());
+  view.fight = pendingFish.boss ? newBossFight(pendingFish, stats()) : newFight(pendingFish, stats());
   const perfect = applyHook(view.fight, reaction);
   phase = 'fight';
   SFX.hook();
-  say(perfect ? '✨ PERFECT HOOK! Fish stunned' : 'Hooked!');
+  if (view.fight.boss) {
+    showBanner(`👁 BOSS FIGHT — ${view.fight.species.name.toUpperCase()} · Phase 1: Circling`);
+    startLeap(pendingFish, true);
+    SFX.surge();
+  } else {
+    say(perfect ? '✨ PERFECT HOOK! Fish stunned' : 'Hooked!');
+  }
 }
 
 function finishFight() {
@@ -137,13 +182,16 @@ function finishFight() {
   view.fight = null;
   view.bobber = null;
   phase = 'idle';
+  view.leap = null;
   if (fight.state === 'landed') {
     if (state.creel.length >= stats().capacity) {
       say('Creel is full — sell at the shop (B)!');
       SFX.denied();
       return;
     }
+    fight.fish.boss = fight.boss === true;
     const result = recordCatch(state, fight.fish);
+    if (fight.boss) showBanner('👁 LEGENDARY SHADOW DEFEATED!');
     view.lastCatch = { fish: fight.fish, ...result };
     view.screen = 'caught';
     splash(830, 520, 22, '#ffe9a8');
@@ -200,12 +248,22 @@ function handlePresses() {
       if (code === 'Enter' || code === 'pointer') {
         view.screen = 'play';
         view.summary = null;
-        say(`Day ${state.day} — ${state.weather} skies`);
+        const bossName = state.boss ? SPECIES_BY_ID[state.boss.speciesId].name : 'a legend';
+        say(`Day ${state.day} — ${state.weather} skies · shadow: ${bossName}`);
+        if (state.boss) showBanner(`👁 TODAY'S SHADOW: ${bossName.toUpperCase()}`);
       }
       continue;
     }
     if (view.screen === 'caught') {
-      if (code === 'Enter' || code === 'Space' || code === 'pointer' || code === 'action-down') view.screen = 'play';
+      if (code === 'KeyA' && view.lastCatch) {
+        if (keepInAquarium(state, view.lastCatch.fish.speciesId)) say('Kept in the Aquarium!');
+        view.screen = 'aquarium';
+        saveTo(storage, state);
+      } else if (code === 'Enter' || code === 'Space' || code === 'pointer' || code === 'action-down') view.screen = 'play';
+      continue;
+    }
+    if (view.screen === 'aquarium') {
+      if (code === 'KeyA' || code === 'Escape') view.screen = 'play';
       continue;
     }
     if (view.screen === 'shop') {
@@ -234,6 +292,7 @@ function handlePresses() {
     // play screen
     if (code === 'KeyB') { view.screen = 'shop'; continue; }
     if (code === 'KeyL') { view.screen = 'logbook'; continue; }
+    if (code === 'KeyA') { view.screen = 'aquarium'; continue; }
     if (code === 'KeyH') { view.screen = 'help'; continue; }
     if (code === 'action-down') {
       if (phase === 'idle') startCharge();
@@ -265,6 +324,15 @@ function update(dt) {
   if (messageTimer > 0) {
     messageTimer -= dt;
     if (messageTimer <= 0) view.message = null;
+  }
+  if (bannerTimer > 0) {
+    bannerTimer -= dt;
+    if (bannerTimer <= 0) view.banner = null;
+  }
+  if (leapTimer > 0) {
+    leapTimer -= dt;
+    if (view.leap) view.leap.y += Math.sin(view.t * 9) * 0.7;
+    if (leapTimer <= 0) view.leap = null;
   }
   for (const p of view.particles) {
     p.age += dt;
@@ -311,7 +379,14 @@ function update(dt) {
   } else if (phase === 'fight' && view.fight) {
     const wasSurging = view.fight.surging;
     stepFight(view.fight, dt, input.actionHeld, stats(), rng);
-    if (view.fight.surging && !wasSurging) SFX.surge();
+    if (view.fight.phaseChanged) {
+      showBanner(`👁 PHASE ${view.fight.phase}: ${BOSS_PHASES[view.fight.phase - 1].name.toUpperCase()}!`);
+      startLeap(view.fight.fish, true);
+      SFX.surge();
+    } else if (view.fight.surging && !wasSurging) {
+      SFX.surge();
+      if (view.fight.boss) startLeap(view.fight.fish, false);
+    }
     if (input.actionHeld) {
       reelTickTimer -= dt;
       if (reelTickTimer <= 0) {
@@ -323,7 +398,7 @@ function update(dt) {
   }
 
   view.hint =
-    phase === 'idle' ? 'Hold SPACE to charge a cast · B shop · L logbook' :
+    phase === 'idle' ? 'Hold SPACE to charge a cast · B shop · L logbook · A aquarium' :
     phase === 'charging' ? 'Release to cast!' :
     phase === 'waiting' ? 'Wait for the bite…' :
     phase === 'bite' ? 'NOW! Tap SPACE!' :
@@ -346,4 +421,4 @@ if (shot) {
   requestAnimationFrame(frame);
 }
 
-void CAST_MINUTES_PER_CAST;
+void CAST_TIME_MIN;

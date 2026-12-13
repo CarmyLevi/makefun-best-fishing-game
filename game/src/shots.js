@@ -1,15 +1,16 @@
 // Screenshot scenes. When the page opens with ?shot=<name>, the game boots
 // straight into a staged, deterministic moment so the four entry screenshots
-// are real renders of the game's own code: a cast with a fish under the bobber,
-// a mid-fight reel-in, a catch card over the logbook, and the shop with the
-// day summary. Ambient motion uses a fixed clock in shot mode.
+// are real renders of the game's own code: a golden-hour boss breach on the
+// cover, a storm-front phase-3 boss fight, the aquarium with the tournament
+// leaderboard, and a legendary boss catch card. Ambient motion uses a fixed
+// clock in shot mode.
 
 import { Rng } from './rng.js';
 import { SPECIES_BY_ID } from './fish-data.js';
 import { SPOTS_BY_ID } from './spots.js';
-import { newFight } from './minigame.js';
+import { newBossFight } from './minigame.js';
 import { gearStats } from './economy.js';
-import { recordCatch } from './state.js';
+import { recordCatch, keepInAquarium, tournamentForDay } from './state.js';
 
 export function shotFromUrl(search) {
   const params = new URLSearchParams(search);
@@ -17,14 +18,21 @@ export function shotFromUrl(search) {
 }
 
 function stageState(state) {
-  state.day = 3;
-  state.minute = 9 * 60 + 24;
-  state.money = 486;
+  state.day = 5;
+  state.minute = 18 * 60 + 12; // golden-hour dusk: lanterns lit, sun on the water
+  state.money = 1240;
   state.weather = 'golden';
   state.spotId = 'lake';
-  state.unlockedSpots = ['pond', 'river', 'lake'];
-  state.gear = { rod: 2, lure: 2, bait: 1, line: 2, creel: 1 };
-  state.earnedToday = 214;
+  state.unlockedSpots = ['pond', 'river', 'lake', 'pier'];
+  state.gear = { rod: 2, lure: 2, bait: 2, line: 2, creel: 2 };
+  state.earnedToday = 486;
+  state.front = { kind: 'golden', startMinute: 17 * 60, endMinute: 19 * 60 + 30 };
+  state.boss = { speciesId: 'ghostcarp', spotId: 'lake', startMinute: 17 * 60 + 30, endMinute: 19 * 60 + 30, phases: 3 };
+  state.tournament = tournamentForDay(state.seed, state.day);
+  state.tourneyKg = 18.4;
+  state.tourneyBest = 4.6;
+  state.bossWins = 2;
+  state.tourneyWins = 1;
   const rng = new Rng('shot-stage');
   const staged = [
     { speciesId: 'perch', weightKg: 0.42, lengthCm: 21, shiny: false, trophy: false },
@@ -32,12 +40,19 @@ function stageState(state) {
     { speciesId: 'bass', weightKg: 1.9, lengthCm: 44, shiny: true, trophy: false },
     { speciesId: 'bream', weightKg: 1.1, lengthCm: 33, shiny: false, trophy: false },
     { speciesId: 'tench', weightKg: 1.6, lengthCm: 38, shiny: false, trophy: false },
-    { speciesId: 'minnow', weightKg: 0.05, lengthCm: 6, shiny: false, trophy: false },
-    { speciesId: 'roach', weightKg: 0.3, lengthCm: 16, shiny: false, trophy: false },
-    { speciesId: 'pikelet', weightKg: 0.9, lengthCm: 36, shiny: false, trophy: false },
+    { speciesId: 'koi', weightKg: 2.4, lengthCm: 49, shiny: true, trophy: true },
+    { speciesId: 'pike', weightKg: 4.6, lengthCm: 82, shiny: false, trophy: true },
     { speciesId: 'zander', weightKg: 2.2, lengthCm: 52, shiny: false, trophy: false },
+    { speciesId: 'walleye', weightKg: 3.1, lengthCm: 58, shiny: false, trophy: false },
+    { speciesId: 'arowana', weightKg: 2.8, lengthCm: 66, shiny: false, trophy: true },
+    { speciesId: 'sunfish', weightKg: 0.7, lengthCm: 24, shiny: true, trophy: false },
+    { speciesId: 'sturgeon', weightKg: 9.4, lengthCm: 118, shiny: false, trophy: false },
   ];
   for (const c of staged) recordCatch(state, c);
+  state.tourneyKg = 18.4;
+  state.tourneyBest = 4.6;
+  state.bossWins = 2;
+  for (const id of ['koi', 'arowana', 'pike', 'sturgeon', 'walleye', 'sunfish']) keepInAquarium(state, id);
   void rng;
   return state;
 }
@@ -53,28 +68,47 @@ export function applyShot(view, shot) {
     { species: SPECIES_BY_ID.bass, x: 560, y: 620, size: 60, flip: false },
   ];
   if (shot === 'cover') {
+    // Golden-hour boss breach: the Mirror Ghost Carp launches clear of the
+    // water at dusk, lanterns lit, tension panel + banner + orders on screen.
     view.screen = 'play';
-    view.bobber = { x: 830, y: 512 };
-    view.ambientFish.push({ species: SPECIES_BY_ID.carp, x: 842, y: 552, size: 66, flip: true });
-    view.hint = 'A carp is circling the bobber…';
-    view.message = 'Mirror Lake · cast 18m · depth 2.6m';
-  } else if (shot === 'fight') {
-    view.screen = 'play';
-    view.bobber = { x: 860, y: 520 };
-    const fight = newFight({ speciesId: 'pike', weightKg: 4.6, lengthCm: 82, shiny: false, trophy: true }, gearStats(state.gear));
-    fight.tension = 0.58;
-    fight.stamina = fight.maxStamina * 0.46;
-    fight.distance = 14.5;
+    view.bobber = { x: 790, y: 505 };
+    const fight = newBossFight({ speciesId: 'ghostcarp', weightKg: 9.8, lengthCm: 98, shiny: false, trophy: true, boss: true }, gearStats(state.gear));
+    fight.tension = 0.66;
+    fight.stamina = fight.maxStamina * 0.58;
+    fight.phase = 2;
+    fight.distance = 16.2;
     fight.surging = true;
     view.fight = fight;
+    view.leap = { speciesId: 'ghostcarp', x: 845, y: 438, size: 185, flip: true, shiny: false };
+    view.banner = '👁 LEGENDARY SHADOW — MIRROR GHOST CARP!';
+    view.hint = '';
+  } else if (shot === 'fight') {
+    // Storm-front phase-3 boss fight: whitecaps, rain rings, Last Stand.
+    state.front = { kind: 'storm', startMinute: 17 * 60, endMinute: 19 * 60 + 30 };
+    state.weather = 'storm';
+    state.boss = { speciesId: 'stormking', spotId: 'lake', startMinute: 17 * 60 + 30, endMinute: 19 * 60 + 30, phases: 3 };
+    view.screen = 'play';
+    view.bobber = { x: 820, y: 515 };
+    const fight = newBossFight({ speciesId: 'stormking', weightKg: 17.5, lengthCm: 152, shiny: false, trophy: true, boss: true }, gearStats(state.gear));
+    fight.tension = 0.82;
+    fight.stamina = fight.maxStamina * 0.24;
+    fight.phase = 3;
+    fight.distance = 11.8;
+    fight.surging = true;
+    view.fight = fight;
+    view.leap = { speciesId: 'stormking', x: 880, y: 452, size: 160, flip: true, shiny: false };
+    view.banner = '👁 PHASE 3: LAST STAND!';
+  } else if (shot === 'aquarium') {
+    view.screen = 'aquarium';
   } else if (shot === 'catch') {
     view.screen = 'caught';
-    view.bobber = { x: 830, y: 512 };
-    const fish = { speciesId: 'koi', weightKg: 2.4, lengthCm: 49, shiny: true, trophy: true };
-    view.lastCatch = { fish, isRecord: true, isNew: true };
+    view.bobber = { x: 760, y: 512 };
+    view.leap = { speciesId: 'ghostcarp', x: 430, y: 470, size: 120, flip: false, shiny: true };
+    const fish = { speciesId: 'ghostcarp', weightKg: 9.8, lengthCm: 98, shiny: true, trophy: true, boss: true };
+    view.lastCatch = { fish, isRecord: true, isNew: true, wasBoss: true };
   } else if (shot === 'shop') {
     view.screen = 'shop';
-    view.summary = { day: 3, earned: 214, goal: 540, goalMet: false, caught: 5, money: 486, speciesKnown: 9 };
+    view.summary = { day: 5, earned: 486, goal: 820, goalMet: false, caught: 12, money: 1240, speciesKnown: 12 };
   }
   return view;
 }
