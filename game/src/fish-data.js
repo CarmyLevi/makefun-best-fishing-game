@@ -1,12 +1,16 @@
-// The 48 species of Tide & Timber. Each fish carries its own body plan (drawn
+// The 54 species of Tide & Timber. Each fish carries its own body plan (drawn
 // procedurally by the renderer), its water habits (depth band, bite speed), its
 // fight profile (strength, stamina) and its market value. Rarity runs 1 (common)
-// to 5 (legendary); six species are legendary, and every legendary can appear
+// to 5 (legendary); seven species are legendary, and every legendary can appear
 // as a multi-phase "legendary shadow" boss during its daily shadow window. The
 // Aurora Fjord adds six cold-water species that feed under the northern lights.
 // v5 adds six moon-rotation species: each carries a `moon` affinity (the phase
 // index 0-7 it hunts under) and a `guild` (dawn/day/dusk/night rotation crew),
 // so the moon dial and the clock together reshuffle who is biting tonight.
+// v6 adds six Sunlit Reef species, each with a `wx` affinity — the weather
+// front kind it hunts under — so chasing a moving front across the spots is a
+// real strategy, not scenery. Shallow and deep species everywhere also lean
+// into heatwaves and storm surges by depth (see weatherMultiplier).
 
 export const RARITY_NAMES = ['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary'];
 
@@ -65,6 +69,16 @@ export const SPECIES = [
   { id: 'gibbousgrouper', name: 'Gibbous Grouper', rarity: 3, spots: ['pier', 'lake'], depth: [1.8, 3.6], bite: 1.9, fight: 0.62, stamina: 54, weightKg: [1.0, 5.8], lengthCm: [32, 72], price: 124, moon: 5, guild: 'dusk', body: { len: 1.0, hue: 32, belly: '#f6ead2', pattern: 'patches' }, tod: { dawn: 0.9, day: 0.7, dusk: 2.0, night: 1.3, rain: 1 } },
   { id: 'lunamackerel', name: 'Luna Mackerel', rarity: 2, spots: ['pier', 'fjord'], depth: [0.7, 2.0], bite: 0.95, fight: 0.5, stamina: 22, weightKg: [0.2, 1.2], lengthCm: [20, 40], price: 56, moon: 3, guild: 'dusk', body: { len: 1.05, hue: 205, belly: '#f0f6fb', pattern: 'scales' }, tod: { dawn: 1.0, day: 0.7, dusk: 1.8, night: 1.5, rain: 0.9 } },
   { id: 'auroraghost', name: 'Aurora Ghostling', rarity: 4, spots: ['fjord'], depth: [1.4, 3.2], bite: 2.5, fight: 0.7, stamina: 64, weightKg: [0.8, 4.4], lengthCm: [30, 68], price: 295, moon: 4, guild: 'night', body: { len: 0.95, hue: 150, belly: '#eafcf2', pattern: 'plain' }, tod: { dawn: 0.5, day: 0.2, dusk: 1.4, night: 2.5, rain: 1 } },
+  // --- v6 Sunlit Reef species: wx = the weather-front kind each hunts under.
+  // Damsels swarm in a heatwave, trevally ride the squall line, morays stir
+  // when a storm surge churns the trench, and the Sunspire Marlin only
+  // breaches while a golden calm glass-polishes the reef.
+  { id: 'reefdamsel', name: 'Sun Damsel', rarity: 1, spots: ['reef'], depth: [0.3, 1.0], bite: 0.7, fight: 0.14, stamina: 9, weightKg: [0.04, 0.3], lengthCm: [6, 17], price: 26, wx: 'heatwave', guild: 'day', body: { len: 0.62, hue: 200, belly: '#e8f6ff', pattern: 'stripes' }, tod: { dawn: 1.2, day: 1.6, dusk: 1.1, night: 0.3, rain: 0.7 } },
+  { id: 'parrotfish', name: 'Coral Parrotfish', rarity: 2, spots: ['reef', 'pier'], depth: [0.6, 1.8], bite: 1.1, fight: 0.42, stamina: 26, weightKg: [0.3, 1.9], lengthCm: [20, 46], price: 72, wx: 'heatwave', guild: 'day', body: { len: 0.92, hue: 165, belly: '#e2f8ec', pattern: 'scales' }, tod: { dawn: 1.3, day: 1.4, dusk: 1.2, night: 0.4, rain: 0.8 } },
+  { id: 'trevally', name: 'Regatta Trevally', rarity: 3, spots: ['reef', 'pier'], depth: [0.8, 2.4], bite: 1.2, fight: 0.74, stamina: 46, weightKg: [0.8, 5.4], lengthCm: [34, 78], price: 138, wx: 'squall', guild: 'day', body: { len: 1.12, hue: 190, belly: '#eef6fa', pattern: 'plain' }, tod: { dawn: 1.4, day: 1.2, dusk: 1.3, night: 0.4, rain: 1.4 } },
+  { id: 'moray', name: 'Trench Moray', rarity: 3, spots: ['reef'], depth: [3.2, 5.6], bite: 2.1, fight: 0.66, stamina: 58, weightKg: [1.0, 6.4], lengthCm: [55, 120], price: 146, wx: 'stormsurge', guild: 'night', body: { len: 1.58, hue: 95, belly: '#eef2d8', pattern: 'spots' }, tod: { dawn: 0.8, day: 0.5, dusk: 1.3, night: 1.7, rain: 1.2 } },
+  { id: 'sailfish', name: 'Sun Sailfish', rarity: 4, spots: ['reef', 'pier'], depth: [1.0, 2.8], bite: 1.8, fight: 0.88, stamina: 74, weightKg: [2.2, 13.0], lengthCm: [70, 150], price: 285, wx: 'squall', guild: 'dawn', body: { len: 1.42, hue: 215, belly: '#e8f4fc', pattern: 'stripes' }, tod: { dawn: 1.7, day: 1.2, dusk: 1.4, night: 0.3, rain: 1.3 } },
+  { id: 'sunspire', name: 'Sunspire Marlin', rarity: 5, spots: ['reef'], depth: [1.4, 3.4], bite: 3.1, fight: 0.98, stamina: 150, weightKg: [6.0, 26.0], lengthCm: [100, 210], price: 860, wx: 'goldencalm', guild: 'day', body: { len: 1.58, hue: 42, belly: '#fdf8e2', pattern: 'plain' }, tod: { dawn: 1.5, day: 1.6, dusk: 1.2, night: 0.2, rain: 0.5 } },
 ];
 
 export const SPECIES_BY_ID = Object.fromEntries(SPECIES.map((s) => [s.id, s]));
@@ -118,11 +132,31 @@ export function moonMultiplier(species, moon) {
   return mul;
 }
 
+// Weather-front multiplier (v6): a moving front rewrites who is biting at the
+// spot it currently covers. A species on its favoured front kind hunts at
+// 2.1x; rain-bearing fronts also apply the species' rain table; and depth
+// leans in everywhere — surface fish bask in a heatwave, trench fish stir in
+// a storm surge, fog spooks the bold ones down.
+export function weatherMultiplier(species, frontKind) {
+  if (!frontKind) return 1;
+  let mul = 1;
+  if (species.wx && species.wx === frontKind) mul *= 2.1;
+  const depthMid = (species.depth[0] + species.depth[1]) / 2;
+  if (frontKind === 'heatwave' && depthMid < 1.4) mul *= 1.5;
+  if (frontKind === 'stormsurge' && depthMid > 2.8) mul *= 1.55;
+  if (frontKind === 'goldencalm' && species.rarity >= 4) mul *= 1.45;
+  if (frontKind === 'fogbank' && species.tod.night >= 1.6) mul *= 1.4;
+  if (frontKind === 'squall' && species.fight >= 0.7) mul *= 1.35;
+  return mul;
+}
+
 // Relative encounter weight: rarer fish are scarcer; time-of-day and weather
 // bend the table; deeper casts favour deep species. During a Feeding Rush the
 // big fish come up to feed: rarity 3+ weights nearly double. v5 bends it three
 // more ways: the moon phase favours its rotation species, a crafted lure lifts
 // rare weights, and an ice-hole sonar match (cast depth on a blip band) pays 1.8x.
+// v6 bends it once more: the weather front covering this spot right now
+// favours its own hunters, so travelling with the front is a strategy.
 export function encounterWeight(species, ctx) {
   const rarityBase = [0, 100, 55, 26, 10, 3][species.rarity];
   const tod = species.tod[ctx.phase] ?? 1;
@@ -133,7 +167,8 @@ export function encounterWeight(species, ctx) {
   const moon = moonMultiplier(species, ctx.moon);
   const lure = ctx.lureRarity && species.rarity >= 3 ? ctx.lureRarity : 1;
   const ice = ctx.iceMatch ? 1.8 : 1;
-  return rarityBase * tod * rain * depthFit * rush * moon * lure * ice;
+  const front = weatherMultiplier(species, ctx.frontKind);
+  return rarityBase * tod * rain * depthFit * rush * moon * lure * ice * front;
 }
 
 // Legendary shadow bosses: each legendary has a home spot and a signature
@@ -146,6 +181,7 @@ export const BOSS_LORE = {
   stormking: 'Thunder walks the lake bottom. The Storm King is feeding.',
   leviathan: 'A lantern the size of a barrel drifts up from the black water.',
   borealis: 'The northern lights bend down to the ice — and something bends back.',
+  sunspire: 'A spear of noon sunlight breaches over the coral — the regatta stops to watch.',
 };
 
 export function isLegendary(speciesId) {

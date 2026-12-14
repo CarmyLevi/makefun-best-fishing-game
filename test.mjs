@@ -2,9 +2,9 @@
 // Output is deterministic: two runs must be byte-identical.
 
 import { Rng, hashSeed } from './game/src/rng.js';
-import { SPECIES, SPECIES_BY_ID, speciesAtSpot, rollFish, moonMultiplier, guildOf, activeGuild } from './game/src/fish-data.js';
-import { SPOTS } from './game/src/spots.js';
-import { GEAR_LINES, gearStats, fishPrice, creelValue, dayGoal, gearSummary, totalGearValue, comboTier, comboMultiplier, comboBonus, tourneyCredit, partsForCatch, canCraft, gearStatsWithLure, CRAFT_LURES } from './game/src/economy.js';
+import { SPECIES, SPECIES_BY_ID, speciesAtSpot, rollFish, moonMultiplier, guildOf, activeGuild, weatherMultiplier } from './game/src/fish-data.js';
+import { SPOTS, canEnterSpot, spotBoatRequirement } from './game/src/spots.js';
+import { GEAR_LINES, gearStats, fishPrice, creelValue, dayGoal, gearSummary, totalGearValue, comboTier, comboMultiplier, comboBonus, tourneyCredit, partsForCatch, canCraft, gearStatsWithLure, CRAFT_LURES, BOATS, nextBoatCost, marketPrice, marketCreelValue, HOT_DEMAND_MULT } from './game/src/economy.js';
 import {
   newGame, recordCatch, sellCreel, buyGear, unlockSpot, serialize, deserialize,
   questsForDay, weatherForDay, phaseForMinute, daySummary, minutesLeftInDay,
@@ -13,6 +13,10 @@ import {
   rushForDay, activeRush, rushMinutesLeft, breakStreak, rivalTaunt, trophyWall, skyAt, sunPosition,
   MOON_PHASES, moonPhaseForDay, moonForState, moonForecast, craftLure, equipLure, partsSummary,
   albumStats, viewAlbum, drillIceHole, setIceDepth, sonarBands, iceMatchFor,
+  frontTrackForDay, frontAtSpot, frontForecast, FRONT_KINDS, weatherBiteKind,
+  marketForDay, marketForState, marketPriceFor, sellCreelAtMarket,
+  startAuction, pushAuction, acceptAuction, buyBoat, boatForState,
+  regattaForDay, runRegatta,
 } from './game/src/state.js';
 import { simulateFight, simulateBossFight, smartPolicy, greedyPolicy, newFight, newBossFight, bossPhaseFor, applyHook, tensionZone, biteDelay, bossEnraged } from './game/src/minigame.js';
 import { encounterWeight } from './game/src/fish-data.js';
@@ -44,9 +48,9 @@ function check(name, condition) {
 
 // Fish table integrity
 {
-  check('fish: exactly 48 species', SPECIES.length === 48);
-  check('fish: unique ids', new Set(SPECIES.map((s) => s.id)).size === 48);
-  check('fish: six legendaries', SPECIES.filter((s) => s.rarity === 5).length === 6);
+  check('fish: exactly 54 species', SPECIES.length === 54);
+  check('fish: unique ids', new Set(SPECIES.map((s) => s.id)).size === 54);
+  check('fish: seven legendaries', SPECIES.filter((s) => s.rarity === 5).length === 7);
   check('fish: five rarity tiers present', [1, 2, 3, 4, 5].every((r) => SPECIES.some((s) => s.rarity === r)));
   check('fish: every spot has 6+ species', SPOTS.every((sp) => speciesAtSpot(sp.id).length >= 6));
   check('fish: ranges sane', SPECIES.every((s) => s.weightKg[0] < s.weightKg[1] && s.lengthCm[0] < s.lengthCm[1] && s.depth[0] < s.depth[1] && s.price > 0));
@@ -142,7 +146,7 @@ console.log(passed > 0 && !process.exitCode ? `ALL ${passed} TESTS PASSED` : 'TE
     if (v > 0.3 && v < 0.7) mid += 1;
   }
   check('rng: bell clusters mid-range', mid > 2200);
-  check('fish: legendary ids', LEGENDARY_IDS.length === 6 && rarityLabel(SPECIES_BY_ID.koi) === 'Epic' && LEGENDARY_IDS.includes('stormking') && LEGENDARY_IDS.includes('leviathan') && LEGENDARY_IDS.includes('borealis'));
+  check('fish: legendary ids', LEGENDARY_IDS.length === 7 && rarityLabel(SPECIES_BY_ID.koi) === 'Epic' && LEGENDARY_IDS.includes('stormking') && LEGENDARY_IDS.includes('leviathan') && LEGENDARY_IDS.includes('borealis') && LEGENDARY_IDS.includes('sunspire'));
   check('spots: cheapest locked', cheapestLockedSpot(['pond']).id === 'river');
   check('economy: gear summary + value', gearSummary({ rod: 1, lure: 0, bait: 0, line: 0, creel: 0 }).includes('Rod 1') && totalGearValue({ rod: 1, lure: 0, bait: 0, line: 0, creel: 0 }) === 90);
   const s = newGame('clock');
@@ -213,7 +217,7 @@ console.log(passed > 0 && !process.exitCode ? `ALL ${passed} TESTS PASSED` : 'TE
 // v4 headline systems: Aurora Fjord, streak combo, Feeding Rush, trophy wall,
 // rival dialog, continuous sky, boss enrage
 {
-  check('spots: five spots, fjord is the priciest', SPOTS.length === 5 && SPOTS.find((s) => s.id === 'fjord').unlock === 1500);
+  check('spots: six spots, reef is the priciest', SPOTS.length === 6 && SPOTS.find((s) => s.id === 'fjord').unlock === 1500 && SPOTS.find((s) => s.id === 'reef').unlock === 2000);
   check('fish: fjord has 10 species incl. the Borealis Serpent', speciesAtSpot('fjord').length === 10 && SPECIES_BY_ID.borealis.rarity === 5);
   const s0 = newGame('v4-unlock');
   s0.money = 2000;
@@ -268,7 +272,7 @@ console.log(passed > 0 && !process.exitCode ? `ALL ${passed} TESTS PASSED` : 'TE
   recordCatch(sw, { speciesId: 'borealis', weightKg: 24.5, lengthCm: 196, shiny: true, trophy: true, boss: true });
   recordCatch(sw, { speciesId: 'perch', weightKg: 0.4, lengthCm: 20, shiny: false, trophy: false });
   const wall = trophyWall(sw);
-  check('trophy: wall lists heaviest first + boss gold', wall.plaques.length === 2 && wall.heaviest.species.id === 'borealis' && wall.bossTrophies.length === 1 && wall.speciesTotal === 48);
+  check('trophy: wall lists heaviest first + boss gold', wall.plaques.length === 2 && wall.heaviest.species.id === 'borealis' && wall.bossTrophies.length === 1 && wall.speciesTotal === 54);
 
   const st = newGame('v4-taunt');
   st.tournament = tournamentForDay('v4-taunt', 3);
@@ -344,12 +348,12 @@ console.log(passed > 0 && !process.exitCode ? `ALL ${passed} TESTS PASSED` : 'TE
   // album: cards, rarity frames, completion %, NEW stamps
   const sa = newGame('v5-album');
   const a0 = albumStats(sa);
-  check('album: empty album is 0 of 48', a0.known === 0 && a0.total === 48 && a0.pct === 0 && a0.cards.length === 48);
+  check('album: empty album is 0 of 54', a0.known === 0 && a0.total === 54 && a0.pct === 0 && a0.cards.length === 54);
   recordCatch(sa, { speciesId: 'perch', weightKg: 0.4, lengthCm: 20, shiny: true, trophy: false });
   recordCatch(sa, { speciesId: 'borealis', weightKg: 24, lengthCm: 190, shiny: false, trophy: true, boss: true });
   const a1 = albumStats(sa);
-  check('album: completion % tracks known cards', a1.known === 2 && a1.pct === Math.round((2 / 48) * 100));
-  check('album: per-rarity bars split correctly', a1.byRarity[0].known === 1 && a1.byRarity[4].known === 1 && a1.byRarity[4].total === 6);
+  check('album: completion % tracks known cards', a1.known === 2 && a1.pct === Math.round((2 / 54) * 100));
+  check('album: per-rarity bars split correctly', a1.byRarity[0].known === 1 && a1.byRarity[4].known === 1 && a1.byRarity[4].total === 7);
   check('album: legendary card wears the gold frame', a1.cards.find((c) => c.species.id === 'borealis').frame === '#ffd166');
   check('album: new species carry NEW stamps', a1.newCount === 2 && a1.cards.find((c) => c.species.id === 'perch').isNew);
   check('album: shiny counter adds up', a1.shinies === 1);
@@ -384,4 +388,117 @@ console.log(passed > 0 && !process.exitCode ? `ALL ${passed} TESTS PASSED` : 'TE
   const round5 = deserialize(serialize(sc));
   check('state: v5 save round-trip keeps lures + parts', round5.equippedLure === 2 && round5.craftedLures.length === 2);
   console.log(!process.exitCode ? 'V5 TESTS PASSED' : 'V5 TESTS FAILED');
+}
+
+// v6 headline systems: moving weather fronts, harbor market + auction,
+// boats + regatta, Sunlit Reef with front-affinity species
+{
+  // reef spot + species
+  check('reef: six reef species incl. the Sunspire Marlin', speciesAtSpot('reef').length === 6 && SPECIES_BY_ID.sunspire.rarity === 5 && SPECIES_BY_ID.sunspire.spots.includes('reef'));
+  check('reef: every reef species carries a front affinity', speciesAtSpot('reef').every((s) => typeof s.wx === 'string' && FRONT_KINDS[s.wx]));
+  check('reef: boat gate needs a skiff', spotBoatRequirement('reef') === 1 && !canEnterSpot('reef', 0) && canEnterSpot('reef', 1) && canEnterSpot('pond', 0));
+  const sb = newGame('v6-boat');
+  sb.money = 5000;
+  check('reef: unlock refused without a boat', !unlockSpot(sb, 'reef') && !sb.unlockedSpots.includes('reef') && sb.money === 5000);
+  check('boat: skiff buys for $450', buyBoat(sb) && sb.boat === 1 && sb.money === 4550 && boatForState(sb).name === 'Harbor Skiff');
+  check('reef: unlocks with skiff + $2000', unlockSpot(sb, 'reef') && sb.unlockedSpots.includes('reef') && sb.money === 2550);
+  check('boat: ladder costs grow, livewell + speed climb', BOATS.length === 4 && BOATS[3].cost > BOATS[2].cost && BOATS[2].livewell > BOATS[1].livewell && BOATS[3].speed > BOATS[0].speed);
+  check('boat: livewell grows creel capacity', gearStatsWithLure(sb.gear, 0, 2).capacity === gearStatsWithLure(sb.gear, 0, 0).capacity + 12);
+  check('boat: next cost ends at the cutter', nextBoatCost(3) === null && nextBoatCost(0) === 450);
+  check('boat: cannot overspend', (() => { const s2 = newGame('v6-poor'); s2.money = 100; return !buyBoat(s2) && s2.boat === 0; })());
+
+  // moving fronts
+  const track = frontTrackForDay('v6-front', 4);
+  check('front track: deterministic, six legs in unlock order', JSON.stringify(track) === JSON.stringify(frontTrackForDay('v6-front', 4)) && track.legs.length === 6 && track.legs[0].spotId === 'pond' && track.legs[5].spotId === 'reef');
+  check('front track: legs march later across the waters', track.legs.every((l, i) => i === 0 || l.startMinute > track.legs[i - 1].startMinute) && track.legs.every((l) => l.endMinute > l.startMinute && l.endMinute <= 1200));
+  check('front track: kind is a real front kind', !!FRONT_KINDS[track.kind]);
+  const sf = newGame('v6-front');
+  sf.day = 4;
+  sf.frontTrack = frontTrackForDay('v6-front', 4);
+  const reefLeg = sf.frontTrack.legs[5];
+  sf.spotId = 'reef';
+  sf.minute = reefLeg.startMinute + 10;
+  check('front track: covers the reef inside its leg', frontAtSpot(sf, 'reef')?.kind === sf.frontTrack.kind && frontForecast(sf).here !== null);
+  sf.minute = reefLeg.startMinute - 30;
+  const fc6 = frontForecast(sf);
+  check('front track: forecast names the next landfall + ETA', fc6.here === null && fc6.next.spotId === 'reef' && fc6.next.etaMin === 30);
+  check('front track: effective weather follows the leg', (() => { sf.minute = reefLeg.startMinute + 5; return effectiveWeather(sf) === sf.frontTrack.kind; })());
+  check('front: bite kinds map onto the minigame table', weatherBiteKind('squall') === 'storm' && weatherBiteKind('heatwave') === 'golden' && weatherBiteKind('fogbank') === 'fog' && weatherBiteKind('clear') === 'clear');
+  check('front: favoured species hunts 2.1x under its front', weatherMultiplier(SPECIES_BY_ID.sailfish, 'squall') >= 2.1 && weatherMultiplier(SPECIES_BY_ID.sailfish, 'heatwave') === 1);
+  check('front: heatwave lifts surface fish, surge lifts deep fish', weatherMultiplier(SPECIES_BY_ID.reefdamsel, 'heatwave') > 2 && weatherMultiplier(SPECIES_BY_ID.moray, 'stormsurge') > 2);
+  check('front: no front, no bend', weatherMultiplier(SPECIES_BY_ID.sailfish, null) === 1);
+  const ctxFront = { phase: 'day', weather: 'storm', castDepth: 1.8, frontKind: 'squall' };
+  const ctxCalm6 = { phase: 'day', weather: 'storm', castDepth: 1.8 };
+  check('front: encounter weight rises for front hunters only', encounterWeight(SPECIES_BY_ID.trevally, ctxFront) > encounterWeight(SPECIES_BY_ID.trevally, ctxCalm6) * 2 && encounterWeight(SPECIES_BY_ID.perch, ctxFront) === encounterWeight(SPECIES_BY_ID.perch, ctxCalm6));
+
+  // harbor market
+  const m1 = marketForDay('v6-market', 3, ['pond', 'river', 'lake', 'pier', 'reef']);
+  check('market: deterministic, 5 rarity multipliers', JSON.stringify(m1) === JSON.stringify(marketForDay('v6-market', 3, ['pond', 'river', 'lake', 'pier', 'reef'])) && m1.rarityMult.length === 5 && m1.rarityMult.every((m) => m >= 0.8 && m <= 1.55));
+  check('market: hot species is a real unlocked species', !!SPECIES_BY_ID[m1.hotSpeciesId] && SPECIES_BY_ID[m1.hotSpeciesId].rarity >= 2);
+  const smk = newGame('v6-market');
+  smk.market = { rarityMult: [1, 1, 1, 1, 1], hotSpeciesId: 'sailfish', hotMult: HOT_DEMAND_MULT, trend: 'test' };
+  const hotCatch = { speciesId: 'sailfish', weightKg: 5, lengthCm: 100, shiny: false, trophy: false };
+  const coldCatch = { speciesId: 'perch', weightKg: 0.5, lengthCm: 20, shiny: false, trophy: false };
+  check('market: hot species pays 2.4x the base price', marketPrice(hotCatch, smk.market) === Math.round(fishPrice(hotCatch) * HOT_DEMAND_MULT));
+  check('market: rarity multiplier bends the price', marketPrice(coldCatch, { rarityMult: [1.5, 1, 1, 1, 1], hotSpeciesId: 'sailfish' }) === Math.round(fishPrice(coldCatch) * 1.5));
+  check('market: no market falls back to base price', marketPrice(coldCatch, null) === fishPrice(coldCatch));
+  smk.creel = [hotCatch, coldCatch];
+  check('market: creel value sums stall prices', marketCreelValue(smk.creel, smk.market) === marketPriceFor(smk, hotCatch) + marketPriceFor(smk, coldCatch));
+  const moneyBefore6 = smk.money;
+  const sold6 = sellCreelAtMarket(smk);
+  check('market: stall sale empties creel and pays stall prices', smk.creel.length === 0 && smk.money === moneyBefore6 + sold6 && sold6 > fishPrice(hotCatch));
+  const rc6 = recordCatch(smk, { speciesId: 'sailfish', weightKg: 6, lengthCm: 110, shiny: false, trophy: false });
+  check('market: recordCatch stamps hot demand + stall price', rc6.hotDemand === true && rc6.marketPrice === marketPriceFor(smk, smk.creel[0]));
+
+  // auction
+  const sa6 = newGame('v6-auction');
+  sa6.market = { rarityMult: [1, 1, 1, 1, 1], hotSpeciesId: 'perch', hotMult: HOT_DEMAND_MULT, trend: 'test' };
+  check('auction: cannot open on an empty creel', startAuction(sa6) === null);
+  recordCatch(sa6, { speciesId: 'perch', weightKg: 0.5, lengthCm: 20, shiny: false, trophy: false });
+  recordCatch(sa6, { speciesId: 'koi', weightKg: 2.4, lengthCm: 49, shiny: true, trophy: true });
+  const auc = startAuction(sa6);
+  check('auction: opens on the most valuable lot', auc !== null && auc.speciesId === 'koi' && auc.buyers.length === 3 && auc.bid === Math.round(auc.lotValue * 0.9));
+  check('auction: cannot open twice', startAuction(sa6) === null);
+  const bid0 = auc.bid;
+  const p1 = pushAuction(sa6);
+  check('auction: a push raises the bid or draws a pass', p1 !== null && (p1.sold || p1.bid >= bid0));
+  let guard = 0;
+  let lastPush = p1;
+  while (sa6.auction && guard < 12) { lastPush = pushAuction(sa6); guard += 1; }
+  check('auction: hammer falls within nine pushes', sa6.auction === null && lastPush.sold === true && lastPush.price >= bid0);
+  check('auction: sold lot leaves the creel, money lands', sa6.creel.length === 1 && sa6.creel[0].speciesId === 'perch');
+  const sa7 = newGame('v6-auction2');
+  recordCatch(sa7, { speciesId: 'carp', weightKg: 3, lengthCm: 55, shiny: false, trophy: false });
+  startAuction(sa7);
+  const moneyA = sa7.money;
+  const acc = acceptAuction(sa7);
+  check('auction: accepting takes the standing bid', acc.sold && sa7.money === moneyA + acc.price && sa7.creel.length === 0 && sa7.auction === null);
+  check('auction: deterministic ceilings per seed+day+count', (() => { const x = newGame('v6-det'); recordCatch(x, { speciesId: 'carp', weightKg: 3, lengthCm: 55, shiny: false, trophy: false }); const a1 = startAuction(x); const ceilings1 = JSON.stringify(a1.buyers.map((b) => b.ceiling)); const y = newGame('v6-det'); recordCatch(y, { speciesId: 'carp', weightKg: 3, lengthCm: 55, shiny: false, trophy: false }); const a2 = startAuction(y); return ceilings1 === JSON.stringify(a2.buyers.map((b) => b.ceiling)); })());
+
+  // regatta
+  const rg = regattaForDay('v6-regatta', 2);
+  check('regatta: deterministic, 4 rivals + prize table', rg.rivals.length === 4 && JSON.stringify(rg) === JSON.stringify(regattaForDay('v6-regatta', 2)) && rg.prizes[0] === 400);
+  const sr6 = newGame('v6-regatta');
+  sr6.day = 2;
+  const moneyR = sr6.money;
+  const res = runRegatta(sr6);
+  check('regatta: race ranks 1-5 and pays its prize', res !== null && res.rank >= 1 && res.rank <= 5 && sr6.money === moneyR + res.prize && res.rows.length === 5);
+  check('regatta: one race a day', runRegatta(sr6) === null && sr6.money === moneyR + res.prize);
+  const sr7 = newGame('v6-regatta');
+  sr7.day = 2;
+  sr7.boat = 3;
+  const resFast = runRegatta(sr7);
+  check('regatta: a faster hull sails faster', resFast.playerSpeed > res.playerSpeed);
+  const sr8 = newGame('v6-regatta');
+  sr8.day = 2;
+  check('regatta: deterministic result per seed+day+boat', JSON.stringify(runRegatta(sr8)) === JSON.stringify(res));
+
+  // migration + day cycle
+  const migrated6 = deserialize(JSON.stringify({ ...sa7, frontTrack: undefined, market: undefined, boat: undefined, auction: undefined, auctionCount: undefined, regattaDone: undefined, regattaResult: undefined, regattaWins: undefined }));
+  check('state: save migration fills v6 fields', migrated6.frontTrack !== null && migrated6.market !== null && migrated6.boat === 0 && migrated6.regattaDone === false);
+  const sd6 = newGame('v6-day');
+  check('state: new day seeds front track + market', sd6.frontTrack !== null && sd6.market !== null && sd6.front === null);
+  const summary6 = endDay(sd6);
+  check('state: day summary carries market + regatta lines', typeof summary6.marketHot === 'string' && summary6.marketHot.length > 0 && summary6.boatName === 'Rowboat' && !!FRONT_KINDS[summary6.frontKind]);
+  console.log(!process.exitCode ? 'V6 TESTS PASSED' : 'V6 TESTS FAILED');
 }

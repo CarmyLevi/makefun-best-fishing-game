@@ -1,7 +1,10 @@
-// Five fishing spots, each with its own scenery palette, water depth profile and
+// Six fishing spots, each with its own scenery palette, water depth profile and
 // unlock price. The renderer reads these palettes; the economy reads the prices.
-// The Aurora Fjord is the endgame water: a glacier inlet under the northern
-// lights, with drifting ice floes and the Borealis Serpent cruising the dark.
+// The Aurora Fjord is the night endgame: a glacier inlet under the northern
+// lights. v6 adds its daylight mirror — the Sunlit Reef, a turquoise coral
+// flat under a blazing sun where the harbor regatta sails and the Sunspire
+// Marlin breaches. The reef is boat-gated: you need a Harbor Skiff (boat
+// tier 1) before its $2000 unlock key will turn, so the boat yard matters.
 
 export const SPOTS = [
   {
@@ -69,6 +72,20 @@ export const SPOTS = [
     },
     scenery: { trees: 4, reeds: 0, dock: true, rocks: 3, boat: false, aurora: true, ice: true, glacier: true },
   },
+  {
+    id: 'reef',
+    name: 'Sunlit Reef',
+    unlock: 2000,
+    requiresBoat: 1,
+    blurb: 'Blazing turquoise over coral. Regatta sails, Sunspire Marlin.',
+    depthRange: [0.4, 6.0],
+    palette: {
+      skyTop: '#2fb3ec', skyBottom: '#eafbe7', sun: '#fff7ae',
+      far: '#7fd8c8', near: '#2e9e7b', waterTop: '#3fe0c8', waterDeep: '#0b5e8a',
+      bank: '#f2d492', wood: '#96684a', accent: '#ff7a59',
+    },
+    scenery: { trees: 2, reeds: 0, dock: true, rocks: 4, boat: true, reef: true, regatta: true },
+  },
 ];
 
 export const SPOTS_BY_ID = Object.fromEntries(SPOTS.map((s) => [s.id, s]));
@@ -78,11 +95,23 @@ export function spotDepthAt(spot, castPower01) {
   return lo + (hi - lo) * Math.min(1, Math.max(0, castPower01));
 }
 
-// Spots in the order a player unlocks them; the shop lists travel keys Q/W/E/R/F.
+// Spots in the order a player unlocks them; the shop lists travel keys
+// Q/W/E/R/F/G. Weather fronts roll across the waters in this same order, so
+// the unlock ladder doubles as the front's road map.
 export function spotsByUnlockOrder() {
   return SPOTS.slice().sort((a, b) => a.unlock - b.unlock);
 }
 
 export function cheapestLockedSpot(unlockedSpots) {
   return spotsByUnlockOrder().find((s) => !unlockedSpots.includes(s.id)) ?? null;
+}
+
+// Boat gate: the Sunlit Reef needs a real boat under you. Returns the boat
+// tier a spot demands (0 = walk-in water).
+export function spotBoatRequirement(spotId) {
+  return SPOTS_BY_ID[spotId]?.requiresBoat ?? 0;
+}
+
+export function canEnterSpot(spotId, boatTier) {
+  return (boatTier ?? 0) >= spotBoatRequirement(spotId);
 }

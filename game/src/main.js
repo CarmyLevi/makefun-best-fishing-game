@@ -12,6 +12,9 @@ import {
   bossActive, effectiveWeather, keepInAquarium, activeRush, breakStreak,
   tournamentStanding, rivalTaunt, moonForState, moonForecast,
   craftLure, equipLure, viewAlbum, drillIceHole, setIceDepth, iceMatchFor,
+  frontAtSpot, frontForecast, FRONT_KINDS, weatherBiteKind,
+  marketForState, sellCreelAtMarket, startAuction, pushAuction, acceptAuction,
+  buyBoat, boatForState, runRegatta,
 } from './state.js';
 import { castArc, biteDelay, newFight, newBossFight, applyHook, stepFight, CAST_TIME_MIN, BOSS_PHASES, bossEnraged } from './minigame.js';
 import { createInput } from './input.js';
@@ -75,6 +78,7 @@ function startLeap(fish, big = false) {
 let phase = 'idle'; // idle | charging | casting | waiting | bite | fight
 let phaseTimer = 0;
 let wasRush = false;
+let wasFrontHere = false;
 let pendingFish = null;
 let biteAt = 0;
 let messageTimer = 0;
@@ -111,7 +115,7 @@ function splash(x, y, n = 14, color = '#dff6ff') {
 }
 
 function stats() {
-  return gearStatsWithLure(state.gear, state.equippedLure ?? 0);
+  return gearStatsWithLure(state.gear, state.equippedLure ?? 0, state.boat ?? 0);
 }
 
 function startCharge() {
@@ -149,15 +153,18 @@ function landCast() {
   const rush = activeRush(state);
   const eff = stats();
   const iceMatch = iceFishing && iceMatchFor(state, cast.depth);
+  // v6: the front covering this spot right now bends the encounter table
+  const frontHere = frontAtSpot(state, state.spotId);
   const ctxFish = {
     phase: phaseForMinute(state.minute),
-    weather: effectiveWeather(state),
+    weather: weatherBiteKind(effectiveWeather(state)),
     castDepth: cast.depth,
     rush: !!rush,
     moon: moonForState(state),
     lureRarity: eff.lureRarity,
     lureShiny: eff.lureShiny,
     iceMatch,
+    frontKind: frontHere?.kind ?? null,
   };
   pendingFish = rollFish(rng, state.spotId, ctxFish);
   const boss = bossActive(state);
@@ -174,11 +181,12 @@ function landCast() {
     };
     showBanner(`👁 THE SHADOW STIRS — ${sp.name.toUpperCase()}!`);
   }
-  biteAt = biteDelay(rng, SPECIES_BY_ID[pendingFish.speciesId], stats(), effectiveWeather(state), !!rush);
+  biteAt = biteDelay(rng, SPECIES_BY_ID[pendingFish.speciesId], stats(), weatherBiteKind(effectiveWeather(state)), !!rush);
   if (iceMatch) biteAt *= 0.7; // sonar-matched ice casts bite faster
+  if (frontHere && SPECIES_BY_ID[pendingFish.speciesId].wx === frontHere.kind) biteAt *= 0.75; // front-favoured hunters strike fast
   phase = 'waiting';
   phaseTimer = 0;
-  say(iceMatch ? `🧊 SONAR MATCH at ${cast.depth.toFixed(1)}m — something is down there!` : `Cast ${Math.round(cast.depth * 7)}m · depth ${cast.depth.toFixed(1)}m`);
+  say(iceMatch ? `🧊 SONAR MATCH at ${cast.depth.toFixed(1)}m — something is down there!` : frontHere ? `${FRONT_KINDS[frontHere.kind].icon} ${FRONT_KINDS[frontHere.kind].name} water · depth ${cast.depth.toFixed(1)}m` : `Cast ${Math.round(cast.depth * 7)}m · depth ${cast.depth.toFixed(1)}m`);
   if (advanceMinutes(state, CAST_TIME_MIN)) return finishDay();
 }
 
@@ -220,6 +228,7 @@ function finishFight() {
     splash(830, 520, 22, '#ffe9a8');
     if (result.isRecord || result.isNew) SFX.record();
     else SFX.catchFish();
+    if (result.hotDemand) say(`🔥 HOT DEMAND! The harbor stall pays $${result.marketPrice} for that ${SPECIES_BY_ID[fight.fish.speciesId].name}!`);
     // combo tier-up + tournament rank-up get their own fanfare
     if (comboTier(result.streak) > tierBefore) {
       say(`🔥 COMBO ${comboLabel(result.streak)}! Streak ${result.streak} — prices up!`);
@@ -285,7 +294,9 @@ function handlePresses() {
         view.summary = null;
         const bossName = state.boss ? SPECIES_BY_ID[state.boss.speciesId].name : 'a legend';
         const fc = moonForecast(state);
-        say(`Day ${state.day} — ${state.weather} skies · ${fc.moon.icon} ${fc.moon.name} · shadow: ${bossName}`);
+        const ff = frontForecast(state);
+        const hotName = SPECIES_BY_ID[marketForState(state).hotSpeciesId].name;
+        say(`Day ${state.day} — ${ff.info.icon} ${ff.info.name} rolling in · 🔥 market wants ${hotName} · shadow: ${bossName}`);
         if (state.boss) showBanner(`👁 TODAY'S SHADOW: ${bossName.toUpperCase()}`);
       }
       continue;
@@ -334,6 +345,57 @@ function handlePresses() {
       saveTo(storage, state);
       continue;
     }
+    if (view.screen === 'market') {
+      if (code === 'KeyN' || code === 'Escape') view.screen = 'play';
+      else if (code === 'KeyS') {
+        const total = sellCreelAtMarket(state);
+        if (total > 0) {
+          say(`⚖ Sold at the harbor stall for $${total}`);
+          SFX.coin();
+        } else SFX.denied();
+      } else if (code === 'KeyA') {
+        if (startAuction(state)) {
+          say(`🔨 Auction open — bid $${state.auction.bid}. Push it!`);
+          SFX.quest();
+        } else SFX.denied();
+      } else if (code === 'KeyP') {
+        const r = pushAuction(state);
+        if (!r) SFX.denied();
+        else if (r.sold) {
+          say(`🔨 SOLD to ${r.buyer} for $${r.price} (${r.premium}× stall value)!`);
+          SFX.coin();
+        } else {
+          say(r.log);
+          SFX.buy();
+        }
+      } else if (code === 'Enter') {
+        const r = acceptAuction(state);
+        if (r) {
+          say(`🔨 Taken: $${r.price} from ${r.buyer}`);
+          SFX.coin();
+        }
+      }
+      saveTo(storage, state);
+      continue;
+    }
+    if (view.screen === 'regatta') {
+      if (code === 'KeyG' || code === 'Escape') view.screen = 'play';
+      else if (code === 'KeyR') {
+        const r = runRegatta(state);
+        if (r) {
+          say(r.rank === 1 ? `⛵ REGATTA CHAMPION! +$${r.prize}` : `⛵ Regatta #${r.rank} — +$${r.prize}`);
+          if (r.rank === 1) SFX.quest(); else SFX.coin();
+        } else SFX.denied();
+      } else if (['Digit1', 'Digit2', 'Digit3'].includes(code)) {
+        const target = Number(code.slice(-1));
+        if (target === (state.boat ?? 0) + 1 && buyBoat(state)) {
+          say(`⛵ ${boatForState(state).name} is yours!`);
+          SFX.buy();
+        } else SFX.denied();
+      }
+      saveTo(storage, state);
+      continue;
+    }
     if (view.screen === 'shop') {
       if (code === 'KeyB' || code === 'Escape') view.screen = 'play';
       else if (code === 'KeyS') {
@@ -351,6 +413,7 @@ function handlePresses() {
       else if (code === 'KeyE') travel('lake');
       else if (code === 'KeyR') travel('pier');
       else if (code === 'KeyF') travel('fjord');
+      else if (code === 'KeyG') travel('reef');
       saveTo(storage, state);
       continue;
     }
@@ -360,6 +423,8 @@ function handlePresses() {
     }
     // play screen
     if (code === 'KeyB') { view.screen = 'shop'; continue; }
+    if (code === 'KeyN') { view.screen = 'market'; continue; }
+    if (code === 'KeyG') { view.screen = 'regatta'; continue; }
     if (code === 'KeyL') { view.screen = 'logbook'; continue; }
     if (code === 'KeyA') { view.screen = 'aquarium'; continue; }
     if (code === 'KeyT') { view.screen = 'trophy'; continue; }
@@ -392,7 +457,8 @@ function handlePresses() {
 function travel(spotId) {
   if (!state.unlockedSpots.includes(spotId)) {
     if (!unlockSpot(state, spotId)) {
-      say('Not enough coins to unlock that spot');
+      const spot = SPOTS_BY_ID[spotId];
+      say((spot.requiresBoat ?? 0) > (state.boat ?? 0) ? `⛵ ${spot.name} needs a Harbor Skiff — boat yard is in [G]` : 'Not enough coins to unlock that spot');
       SFX.denied();
       return;
     }
@@ -444,6 +510,18 @@ function update(dt) {
     say('The rush fades… the water settles.');
   }
   wasRush = rushNow;
+
+  // Moving front edges (v6): banner when the front rolls onto your water,
+  // and a forecast nudge when it is about to land on the next spot
+  const frontNow = frontAtSpot(state, state.spotId);
+  if (frontNow && !wasFrontHere) {
+    showBanner(`${FRONT_KINDS[frontNow.kind].icon} ${FRONT_KINDS[frontNow.kind].name.toUpperCase()} HITS ${view.spot.name.toUpperCase()}!`);
+    SFX.surge();
+  } else if (!frontNow && wasFrontHere) {
+    const fc = frontForecast(state);
+    say(fc.next ? `The front moves on — next landfall ${SPOTS_BY_ID[fc.next.spotId].name}. Chase it!` : 'The front has passed. The water settles.');
+  }
+  wasFrontHere = !!frontNow;
 
   if (phase === 'charging') {
     view.power01 = Math.min(1, view.power01 + dt * 0.85);
@@ -498,7 +576,7 @@ function update(dt) {
   }
 
   view.hint =
-    phase === 'idle' ? 'Hold SPACE to charge a cast · B shop · C bench · V album · I drill ice · ↑↓ depth' :
+    phase === 'idle' ? 'Hold SPACE to charge a cast · B shop · N market · G regatta · C bench · V album' :
     phase === 'charging' ? 'Release to cast!' :
     phase === 'waiting' ? 'Wait for the bite…' :
     phase === 'bite' ? 'NOW! Tap SPACE!' :

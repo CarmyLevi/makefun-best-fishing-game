@@ -3,7 +3,11 @@
 // rate, tension tolerance, reel speed, creel capacity). v5 adds the crafting
 // bench: landed fish drop parts (scales, fins, glow glands, prism shards) and
 // three craftable lure tiers turn those parts into bite speed, rarity bias and
-// shiny glint that stack on top of the bought gear.
+// shiny glint that stack on top of the bought gear. v6 adds the harbor
+// economy: a boat ladder (skiff → regatta sloop → sun cutter) whose livewell
+// grows your creel and whose hull unlocks the Sunlit Reef and the daily
+// regatta, plus dynamic market pricing — every rarity tier trades at its own
+// daily multiplier and one hot-demand species pays 2.4x at the harbor stall.
 
 import { SPECIES_BY_ID } from './fish-data.js';
 
@@ -185,19 +189,60 @@ export function craftCostLabel(tier) {
   return Object.entries(lure.cost).map(([id, n]) => `${n} ${PART_TYPES.find((p) => p.id === id).name}`).join(' + ');
 }
 
-// Effective stats with the equipped crafted lure stacked on bought gear.
-export function gearStatsWithLure(gear, equippedTier) {
+// Effective stats with the equipped crafted lure stacked on bought gear, and
+// the boat's livewell added to creel capacity (v6).
+export function gearStatsWithLure(gear, equippedTier, boatTier = 0) {
   const stats = gearStats(gear);
+  const boat = BOATS[boatTier ?? 0] ?? BOATS[0];
+  const withBoat = { ...stats, capacity: stats.capacity + boat.livewell, boatName: boat.name };
   const lure = equippedTier ? CRAFT_BY_TIER[equippedTier] : null;
-  if (!lure) return { ...stats, lureRarity: 1, lureShiny: 0, lureName: 'No crafted lure' };
+  if (!lure) return { ...withBoat, lureRarity: 1, lureShiny: 0, lureName: 'No crafted lure' };
   return {
-    ...stats,
+    ...withBoat,
     biteRate: stats.biteRate * lure.biteRate,
     rarityBias: stats.rarityBias * lure.rarityBias,
     lureRarity: lure.rarityBias,
     lureShiny: lure.shinyBonus,
     lureName: lure.name,
   };
+}
+
+// --- Boats + regatta (v6) ----------------------------------------------------
+// The boat ladder: a skiff opens the Sunlit Reef, the sloop and cutter add
+// livewell room and regatta speed. Regatta speed is the boat's hull speed;
+// the daily race adds seeded luck on top (state.runRegatta).
+export const BOATS = [
+  { tier: 0, id: 'rowboat', name: 'Rowboat', icon: '🛶', cost: 0, livewell: 0, speed: 58, blurb: 'Two oars and optimism. Reef water is beyond her.' },
+  { tier: 1, id: 'skiff', name: 'Harbor Skiff', icon: '⛵', cost: 450, livewell: 6, speed: 70, blurb: 'Opens the Sunlit Reef. Livewell +6.' },
+  { tier: 2, id: 'sloop', name: 'Regatta Sloop', icon: '⛵', cost: 1300, livewell: 12, speed: 82, blurb: 'Built to race. Livewell +12, regatta favourite.' },
+  { tier: 3, id: 'cutter', name: 'Sun Cutter', icon: '🚤', cost: 2800, livewell: 20, speed: 94, blurb: 'The harbor legend. Livewell +20, fastest hull on the water.' },
+];
+
+export function nextBoatCost(boatTier) {
+  const next = BOATS[(boatTier ?? 0) + 1];
+  return next ? next.cost : null;
+}
+
+export const REGATTA_PRIZES = [400, 220, 120, 60, 25];
+
+// --- Harbor market pricing (v6) ----------------------------------------------
+// A market day carries one multiplier per rarity tier plus one hot-demand
+// species at 2.4x. The state module seeds the market; this prices a catch
+// against it. The combo streak bonus inside fishPrice still stacks — a hot
+// fish landed on a hot streak is the harbor's best payday.
+export const HOT_DEMAND_MULT = 2.4;
+
+export function marketPrice(catchEntry, market) {
+  const base = fishPrice(catchEntry);
+  if (!market) return base;
+  const sp = SPECIES_BY_ID[catchEntry.speciesId];
+  const rarityMult = market.rarityMult?.[sp.rarity - 1] ?? 1;
+  const hot = market.hotSpeciesId === catchEntry.speciesId ? HOT_DEMAND_MULT : 1;
+  return Math.round(base * rarityMult * hot);
+}
+
+export function marketCreelValue(creel, market) {
+  return creel.reduce((sum, c) => sum + marketPrice(c, market), 0);
 }
 
 // One-line gear summary for HUDs and test output, e.g. "Rod 2 · Lure 1".

@@ -4,8 +4,8 @@
 
 import { Rng, hashSeed } from './rng.js';
 import { SPECIES, SPECIES_BY_ID, LEGENDARY_IDS, speciesAtSpot, guildOf, activeGuild } from './fish-data.js';
-import { SPOTS, SPOTS_BY_ID } from './spots.js';
-import { dayGoal, questReward, comboMultiplier, tourneyCredit, partsForCatch, CRAFT_BY_TIER, canCraft } from './economy.js';
+import { SPOTS, SPOTS_BY_ID, spotsByUnlockOrder, canEnterSpot } from './spots.js';
+import { dayGoal, questReward, comboMultiplier, tourneyCredit, partsForCatch, CRAFT_BY_TIER, canCraft, BOATS, nextBoatCost, REGATTA_PRIZES, marketPrice, HOT_DEMAND_MULT } from './economy.js';
 
 export const DAY_START_MIN = 6 * 60;
 export const DAY_END_MIN = 20 * 60;
@@ -136,15 +136,89 @@ export function frontForDay(seed, day) {
   return { kind, startMinute, endMinute: Math.min(DAY_END_MIN, startMinute + durationMin) };
 }
 
+// --- Moving weather fronts (v6) ----------------------------------------------
+// The front is no longer a single window: it is a TRACK. One front kind rolls
+// across the waters in unlock order — pond first, reef last — covering each
+// spot for about 70 minutes before moving on. The forecast tells you where it
+// is and where it lands next, and the fish answer it (weatherMultiplier), so
+// the winning move is to travel WITH the front instead of waiting for it.
+export const FRONT_KINDS = {
+  squall: { id: 'squall', name: 'Squall Line', icon: '🌧', bite: 'storm', blurb: 'Fast fish ride the squall line — bites surge' },
+  heatwave: { id: 'heatwave', name: 'Heatwave', icon: '☀', bite: 'golden', blurb: 'Surface fish bask and swarm in the glare' },
+  stormsurge: { id: 'stormsurge', name: 'Storm Surge', icon: '⛈', bite: 'storm', blurb: 'Deep trench fish stir as the surge churns' },
+  fogbank: { id: 'fogbank', name: 'Fog Bank', icon: '🌫', bite: 'fog', blurb: 'Night hunters creep out under the fog' },
+  goldencalm: { id: 'goldencalm', name: 'Golden Calm', icon: '🌅', bite: 'golden', blurb: 'Glass water — legends rise to look at the sky' },
+  rainfront: { id: 'rainfront', name: 'Rain Front', icon: '🌦', bite: 'rain', blurb: 'Rain rings wake every rain-loving species' },
+};
+
+export function frontTrackForDay(seed, day) {
+  const rng = new Rng(hashSeed(`fronttrack:${seed}:${day}`));
+  const kind = rng.weighted([
+    { value: 'squall', weight: 4 },
+    { value: 'heatwave', weight: 3 },
+    { value: 'stormsurge', weight: 3 },
+    { value: 'goldencalm', weight: 3 },
+    { value: 'rainfront', weight: 3 },
+    { value: 'fogbank', weight: 2 },
+  ]);
+  const order = spotsByUnlockOrder();
+  const baseStart = rng.int(7 * 60 + 30, 12 * 60 + 30);
+  const legs = order.map((spot, i) => {
+    const startMinute = Math.min(DAY_END_MIN - 30, baseStart + i * 50);
+    return { spotId: spot.id, startMinute, endMinute: Math.min(DAY_END_MIN, startMinute + 75) };
+  });
+  return { kind, legs };
+}
+
+export function frontTrackForState(state) {
+  return state.frontTrack ?? frontTrackForDay(state.seed, state.day);
+}
+
+// The front leg covering one spot right now, or null.
+export function frontAtSpot(state, spotId) {
+  const track = frontTrackForState(state);
+  const leg = track.legs.find((l) => l.spotId === spotId);
+  if (!leg) return null;
+  return state.minute >= leg.startMinute && state.minute < leg.endMinute
+    ? { kind: track.kind, spotId, startMinute: leg.startMinute, endMinute: leg.endMinute }
+    : null;
+}
+
+// Forecast for the HUD: what covers you now, what lands next and when, and
+// the whole day's track so the player can plan the chase.
+export function frontForecast(state) {
+  const track = frontTrackForState(state);
+  const here = frontAtSpot(state, state.spotId);
+  const nextLeg = track.legs.find((l) => l.startMinute > state.minute) ?? null;
+  const activeLeg = track.legs.find((l) => state.minute >= l.startMinute && state.minute < l.endMinute) ?? null;
+  return {
+    kind: track.kind,
+    info: FRONT_KINDS[track.kind],
+    here,
+    activeSpotId: activeLeg?.spotId ?? null,
+    next: nextLeg ? { spotId: nextLeg.spotId, startMinute: nextLeg.startMinute, etaMin: nextLeg.startMinute - state.minute } : null,
+    legs: track.legs.map((l) => ({ ...l, active: state.minute >= l.startMinute && state.minute < l.endMinute, past: state.minute >= l.endMinute })),
+  };
+}
+
+// Legacy single-window fronts (state.front, set by older saves/tests) still
+// win when present; otherwise the moving track decides.
 export function activeFront(state) {
-  const front = state.front ?? frontForDay(state.seed, state.day);
-  if (!front) return null;
-  return state.minute >= front.startMinute && state.minute < front.endMinute ? front : null;
+  if (state.front) {
+    return state.minute >= state.front.startMinute && state.minute < state.front.endMinute ? state.front : null;
+  }
+  return frontAtSpot(state, state.spotId);
 }
 
 export function effectiveWeather(state) {
   const front = activeFront(state);
   return front ? front.kind : state.weather;
+}
+
+// The minigame's bite table speaks the old weather names; map front kinds
+// onto them so a squall bites like a storm and a heatwave like a golden calm.
+export function weatherBiteKind(weather) {
+  return FRONT_KINDS[weather]?.bite ?? weather;
 }
 
 // Feeding Rush: one 75-minute window a day when the whole water feeds at
@@ -364,6 +438,14 @@ export function newGame(seed = 'tide-and-timber') {
     equippedLure: 0,
     ice: { drilled: false, holeDepth: 0, targetDepth: 2.4, holes: 0 },
     albumNew: [],
+    frontTrack: null,
+    market: null,
+    boat: 0,
+    auction: null,
+    auctionCount: 0,
+    regattaDone: false,
+    regattaResult: null,
+    regattaWins: 0,
   };
   startDay(state);
   return state;
@@ -373,12 +455,17 @@ export function startDay(state) {
   state.minute = DAY_START_MIN;
   state.weather = weatherForDay(state.seed, state.day);
   state.quests = questsForDay(state.seed, state.day, state.unlockedSpots);
-  state.front = frontForDay(state.seed, state.day);
+  state.front = null; // v6: the moving frontTrack replaces the single window
   state.boss = bossWindowForDay(state.seed, state.day, state.unlockedSpots);
   state.tournament = tournamentForDay(state.seed, state.day);
   state.rush = rushForDay(state.seed, state.day);
   state.moon = moonPhaseForDay(state.seed, state.day);
   state.ice = { drilled: false, holeDepth: 0, targetDepth: state.ice?.targetDepth ?? 2.4, holes: 0 };
+  state.frontTrack = frontTrackForDay(state.seed, state.day);
+  state.market = marketForDay(state.seed, state.day, state.unlockedSpots);
+  state.auction = null;
+  state.regattaDone = false;
+  state.regattaResult = null;
   state.streak = 0;
   state.tourneyKg = 0;
   state.tourneyBest = 0;
@@ -448,7 +535,10 @@ export function recordCatch(state, catchEntry) {
     state.albumNew = state.albumNew ?? [];
     if (!state.albumNew.includes(catchEntry.speciesId)) state.albumNew.push(catchEntry.speciesId);
   }
-  return { isRecord, isNew: book.count === 1, wasBoss, streak: state.streak, comboMult: catchEntry.comboMult, inRush: !!rush, parts };
+  // v6: stamp today's harbor-market value on the catch for the catch card
+  catchEntry.marketPrice = marketPriceFor(state, catchEntry);
+  catchEntry.hotDemand = marketForState(state).hotSpeciesId === catchEntry.speciesId;
+  return { isRecord, isNew: book.count === 1, wasBoss, streak: state.streak, comboMult: catchEntry.comboMult, inRush: !!rush, parts, marketPrice: catchEntry.marketPrice, hotDemand: catchEntry.hotDemand };
 }
 
 // --- Tackle crafting bench (v5) ---------------------------------------------
@@ -567,6 +657,161 @@ export function iceMatchFor(state, castDepth) {
   return !!active && active.blips.length > 0;
 }
 
+// --- Harbor market, auction, boats + regatta (v6) ----------------------------
+// The harbor stall reprices the whole creel every day: one multiplier per
+// rarity tier and one hot-demand species at 2.4x. Selling at the stall beats
+// the tackle shop on a good day; the auction beats both for your single best
+// fish — three buyers bid it up round by round, and you choose when to take
+// the money or push for one more raise. Boats open the reef and race the
+// daily regatta for a prize purse.
+export function marketForDay(seed, day, unlockedSpots = ['pond']) {
+  const rng = new Rng(hashSeed(`market:${seed}:${day}`));
+  const rarityMult = [1, 2, 3, 4, 5].map(() => Math.round(rng.range(0.8, 1.55) * 100) / 100);
+  const pool = SPECIES.filter((s) => s.rarity >= 2 && s.spots.some((sp) => unlockedSpots.includes(sp)));
+  const hot = pool.length ? rng.pick(pool) : SPECIES_BY_ID.perch;
+  const bestTier = rarityMult.indexOf(Math.max(...rarityMult)) + 1;
+  return {
+    rarityMult,
+    hotSpeciesId: hot.id,
+    hotMult: HOT_DEMAND_MULT,
+    trend: `${['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary'][bestTier - 1]} fish are fetching top coin today`,
+  };
+}
+
+export function marketForState(state) {
+  return state.market ?? marketForDay(state.seed, state.day, state.unlockedSpots);
+}
+
+export function marketPriceFor(state, catchEntry) {
+  return marketPrice(catchEntry, marketForState(state));
+}
+
+export function sellCreelAtMarket(state) {
+  const total = state.creel.reduce((sum, c) => sum + marketPriceFor(state, c), 0);
+  state.creel = [];
+  state.money += total;
+  state.earnedToday += total;
+  state.totalEarned += total;
+  state.auction = null;
+  return total;
+}
+
+const AUCTION_BUYERS = ['Chef Marisol', 'Collector Bram', 'Sushi Master Ken', 'Hotel Buyer Ana', 'Trophy Hunter Vale'];
+
+// Open an auction on the creel's most valuable fish at today's market price.
+// Buyers carry hidden ceilings (1.2x–2.4x the lot value); each push asks the
+// next buyer to beat the standing bid. Three passes in a row — or nine
+// pushes — and the hammer falls.
+export function startAuction(state) {
+  if (!state.creel.length || state.auction) return null;
+  let lotIndex = 0;
+  let lotValue = -1;
+  state.creel.forEach((c, i) => {
+    const v = marketPriceFor(state, c);
+    if (v > lotValue) { lotValue = v; lotIndex = i; }
+  });
+  state.auctionCount = (state.auctionCount ?? 0) + 1;
+  const rng = new Rng(hashSeed(`auction:${state.seed}:${state.day}:${state.auctionCount}`));
+  const buyers = rng.shuffle(AUCTION_BUYERS.slice()).slice(0, 3).map((name) => ({
+    name,
+    ceiling: Math.round(lotValue * rng.range(1.2, 2.4)),
+    passed: false,
+  }));
+  state.auction = {
+    lotIndex,
+    speciesId: state.creel[lotIndex].speciesId,
+    lotValue,
+    bid: Math.round(lotValue * 0.9),
+    leader: null,
+    buyers,
+    round: 0,
+    pushes: 0,
+    passes: 0,
+    log: [`The ${SPECIES_BY_ID[state.creel[lotIndex].speciesId].name} goes on the block at $${Math.round(lotValue * 0.9)}`],
+  };
+  return state.auction;
+}
+
+function settleAuction(state, price, buyerName) {
+  const lot = state.creel[state.auction.lotIndex];
+  state.creel.splice(state.auction.lotIndex, 1);
+  state.money += price;
+  state.earnedToday += price;
+  state.totalEarned += price;
+  const result = { sold: true, price, buyer: buyerName, speciesId: lot.speciesId, lotValue: state.auction.lotValue, premium: Math.round((price / Math.max(1, state.auction.lotValue)) * 100) / 100 };
+  state.auction = null;
+  return result;
+}
+
+export function pushAuction(state) {
+  const a = state.auction;
+  if (!a) return null;
+  const buyer = a.buyers[a.round % a.buyers.length];
+  a.round += 1;
+  a.pushes += 1;
+  if (a.bid < buyer.ceiling) {
+    a.bid = Math.min(buyer.ceiling, Math.round(a.bid * 1.15) + 1);
+    a.leader = buyer.name;
+    a.passes = 0;
+    a.log.push(`${buyer.name} raises to $${a.bid}!`);
+  } else {
+    buyer.passed = true;
+    a.passes += 1;
+    a.log.push(`${buyer.name} passes.`);
+  }
+  if (a.passes >= 3 || a.pushes >= 9) {
+    return settleAuction(state, a.bid, a.leader ?? 'the harbor stall');
+  }
+  return { sold: false, bid: a.bid, leader: a.leader, log: a.log[a.log.length - 1] };
+}
+
+export function acceptAuction(state) {
+  const a = state.auction;
+  if (!a) return null;
+  return settleAuction(state, a.bid, a.leader ?? 'the harbor stall');
+}
+
+export function buyBoat(state) {
+  const cost = nextBoatCost(state.boat ?? 0);
+  if (cost === null || state.money < cost) return false;
+  state.money -= cost;
+  state.boat = (state.boat ?? 0) + 1;
+  return true;
+}
+
+export function boatForState(state) {
+  return BOATS[state.boat ?? 0] ?? BOATS[0];
+}
+
+const REGATTA_RIVALS = ['Captain Ivo', 'Sister Wren', 'Dame Sorrel', 'Tomas Reel', 'Little Fen', 'Mara the Patient'];
+
+export function regattaForDay(seed, day) {
+  const rng = new Rng(hashSeed(`regatta:${seed}:${day}`));
+  const rivals = rng.shuffle(REGATTA_RIVALS.slice()).slice(0, 4).map((name) => ({ name, speed: rng.int(64, 92) }));
+  return { rivals, prizes: REGATTA_PRIZES };
+}
+
+// The daily harbor regatta: your hull speed plus seeded luck against four
+// rival sails. One race a day; the prize lands immediately.
+export function runRegatta(state) {
+  if (state.regattaDone) return null;
+  const regatta = regattaForDay(state.seed, state.day);
+  const rng = new Rng(hashSeed(`regatta-run:${state.seed}:${state.day}`));
+  const boat = boatForState(state);
+  const playerSpeed = boat.speed + rng.int(0, 18);
+  const rows = [...regatta.rivals.map((r) => ({ ...r, you: false })), { name: 'You', speed: playerSpeed, you: true }]
+    .sort((a, b) => b.speed - a.speed);
+  const rank = rows.findIndex((r) => r.you) + 1;
+  const prize = regatta.prizes[rank - 1] ?? 0;
+  state.money += prize;
+  state.earnedToday += prize;
+  state.totalEarned += prize;
+  if (rank === 1) state.regattaWins = (state.regattaWins ?? 0) + 1;
+  state.regattaDone = true;
+  state.regattaResult = { rank, prize, playerSpeed, boatName: boat.name, rows };
+  return state.regattaResult;
+}
+
 export function claimQuest(state, questId) {
   const quest = state.quests.find((q) => q.id === questId);
   if (!quest || quest.claimed || quest.done < quest.count) return 0;
@@ -581,6 +826,7 @@ export function claimQuest(state, questId) {
 export function sellCreel(state, priceOf) {
   const total = state.creel.reduce((sum, c) => sum + priceOf(c), 0);
   state.creel = [];
+  state.auction = null; // v6: a sold creel cannot keep an auction lot
   state.money += total;
   state.earnedToday += total;
   state.totalEarned += total;
@@ -597,6 +843,8 @@ export function buyGear(state, lineId, cost) {
 export function unlockSpot(state, spotId) {
   const spot = SPOTS.find((s) => s.id === spotId);
   if (!spot || state.unlockedSpots.includes(spotId) || state.money < spot.unlock) return false;
+  // v6: the Sunlit Reef is boat-gated — no skiff, no reef, whatever the purse
+  if (!canEnterSpot(spotId, state.boat ?? 0)) return false;
   state.money -= spot.unlock;
   state.unlockedSpots.push(spotId);
   return true;
@@ -618,7 +866,7 @@ export function daySummary(state) {
 export function endDay(state) {
   const tourney = settleTournament(state);
   if (tourney.won) state.tourneyWins = (state.tourneyWins ?? 0) + 1;
-  const summary = { ...daySummary(state), tourneyRank: tourney.rank, tourneyPrize: tourney.prizePaid, bossWins: state.bossWins ?? 0, bestStreak: state.bestStreak ?? 0, perfectHooks: state.perfectHooks ?? 0, albumPct: albumStats(state).pct, moonName: moonForState(state).name, partsTotal: partsSummary(state).total };
+  const summary = { ...daySummary(state), tourneyRank: tourney.rank, tourneyPrize: tourney.prizePaid, bossWins: state.bossWins ?? 0, bestStreak: state.bestStreak ?? 0, perfectHooks: state.perfectHooks ?? 0, albumPct: albumStats(state).pct, moonName: moonForState(state).name, partsTotal: partsSummary(state).total, marketHot: SPECIES_BY_ID[marketForState(state).hotSpeciesId]?.name ?? '', boatName: boatForState(state).name, regattaRank: state.regattaResult?.rank ?? null, frontKind: frontTrackForState(state).kind };
   state.bestDay = Math.max(state.bestDay, state.earnedToday);
   state.day += 1;
   state.caught = 0;
@@ -655,6 +903,15 @@ export function deserialize(text) {
   parsed.equippedLure = parsed.equippedLure ?? 0;
   parsed.ice = parsed.ice ?? { drilled: false, holeDepth: 0, targetDepth: 2.4, holes: 0 };
   parsed.albumNew = parsed.albumNew ?? [];
+  // v6 fields: moving front track, harbor market, boat, auction, regatta.
+  parsed.frontTrack = parsed.frontTrack ?? frontTrackForDay(parsed.seed, parsed.day);
+  parsed.market = parsed.market ?? marketForDay(parsed.seed, parsed.day, parsed.unlockedSpots);
+  parsed.boat = parsed.boat ?? 0;
+  parsed.auction = parsed.auction ?? null;
+  parsed.auctionCount = parsed.auctionCount ?? 0;
+  parsed.regattaDone = parsed.regattaDone ?? false;
+  parsed.regattaResult = parsed.regattaResult ?? null;
+  parsed.regattaWins = parsed.regattaWins ?? 0;
   return parsed;
 }
 
